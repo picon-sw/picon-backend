@@ -39,8 +39,8 @@ class LocalFakeImageIntegrationTest {
         assertThat(provider).isInstanceOf(LocalFakeImageUrlProvider.class);
         assertThat(context.getBeansOfType(S3Presigner.class)).isEmpty();
         jdbc.update("""
-                INSERT INTO member(member_id, nickname, created_at, updated_at)
-                VALUES (1, 'local-expert', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                INSERT INTO member(member_id, nickname, profile_image, created_at, updated_at)
+                VALUES (1, 'local-expert', 'profiles/local expert.jpg', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                 """);
         jdbc.update("""
                 INSERT INTO expert(member_id, created_at, updated_at)
@@ -55,6 +55,8 @@ class LocalFakeImageIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("OK"))
                 .andExpect(jsonPath("$.result.content[0].imageUrl")
-                        .value("https://local.invalid/portfolio/a%20b%3F%23.jpg"));
+                        .value("https://local.invalid/portfolio/a%20b%3F%23.jpg"))
+                .andExpect(jsonPath("$.result.content[0].expertProfileImageUrl")
+                        .value("https://local.invalid/profiles/local%20expert.jpg"));
     }
 }

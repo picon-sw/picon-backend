@@ -18,6 +18,7 @@ public interface PortfolioImageControllerDocs {
             specialty 생략 시 촬영·편집 전체를 조회합니다. page는 0부터, size는 기본 10, 최대 100입니다.
             tag 파라미터는 지원하지 않으며 전달하면 400입니다.
             이미지 GET Presigned URL의 만료 시간은 600초로 설정합니다.
+            expertProfileImageUrl은 전문가 프로필 이미지 URL이며 미등록 시 null입니다.
             IAM 자격 증명 만료 또는 정책 변경에 따라 실제 사용 가능 시간은 더 짧을 수 있습니다.
             범위 밖 페이지는 빈 목록을 반환합니다. 다만 offset이 JPA의 int 범위를 초과하고
             해당 페이지에 실제 데이터가 존재하면 현재 구현 한계로 500 INTERNAL_ERROR를 반환합니다.

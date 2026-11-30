@@ -22,7 +22,8 @@ public interface ExpertImageRepository extends JpaRepository<ExpertImage, Long> 
     // Expert Entity 없이 등록 여부를 검사하고, DTO projection으로 회원별 추가 조회를 방지한다.
     @Query(value = """
             SELECT i.expert_image_id AS imageId, i.member_id AS expertId,
-                   m.nickname AS expertNickname, i.image_key AS imageKey, i.specialty AS specialty
+                   m.nickname AS expertNickname, m.profile_image AS profileImageKey,
+                   i.image_key AS imageKey, i.specialty AS specialty
             """ + FROM_AND_FILTER + """
             ORDER BY i.created_at DESC, i.expert_image_id DESC
             """, countQuery = COUNT_QUERY, nativeQuery = true)

@@ -36,6 +36,7 @@ public class PortfolioImageQueryService {
         }
         return expertImageRepository.findPortfolioImages(specialtyName, pageable)
                 .map(image -> new PortfolioImageData(image.getImageId(), image.getExpertId(),
-                        image.getExpertNickname(), image.getImageKey(), Specialty.valueOf(image.getSpecialty())));
+                        image.getExpertNickname(), image.getProfileImageKey(), image.getImageKey(),
+                        Specialty.valueOf(image.getSpecialty())));
     }
 }
