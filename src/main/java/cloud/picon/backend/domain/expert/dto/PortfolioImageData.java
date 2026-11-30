@@ -7,6 +7,7 @@ public record PortfolioImageData(
         Long imageId,
         Long expertId,
         String expertNickname,
+        String profileImageKey,
         String imageKey,
         Specialty specialty
 ) {

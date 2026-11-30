@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,16 +21,24 @@ import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 
 import java.time.Instant;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "springdoc.api-docs.enabled=true",
+        "app.swagger.username=swagger-test",
+        "app.swagger.password=swagger-test"
+})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class PortfolioImageIntegrationTest {
@@ -76,6 +85,88 @@ class PortfolioImageIntegrationTest {
         jdbc.update("DELETE FROM expert_image");
         jdbc.update("DELETE FROM expert");
         jdbc.update("DELETE FROM member");
+    }
+
+    @Test
+    void signsEachDistinctProfileKeyOncePerRequestAndPreservesPortfolioUrls() throws Exception {
+        setProfile(1, "profiles/first.jpg");
+        setProfile(5, "profiles/second.jpg");
+        for (int request = 0; request < 2; request++) {
+            mvc.perform(get("/api/portfolio-images").header("Authorization", authorization))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.content[*].imageId", contains(103, 102, 101, 107)))
+                    .andExpect(jsonPath("$.result.content[*].expertProfileImageUrl", contains(
+                            "https://signed.example/profiles/first.jpg", "https://signed.example/profiles/first.jpg",
+                            "https://signed.example/profiles/first.jpg", "https://signed.example/profiles/second.jpg")))
+                    .andExpect(jsonPath("$.result.content[0].imageUrl")
+                            .value("https://signed.example/portfolio/103.jpg"))
+                    .andExpect(jsonPath("$.result.totalElements").value(4));
+        }
+        verify(imageUrlProvider, times(2)).getImageUrl("profiles/first.jpg");
+        verify(imageUrlProvider, times(2)).getImageUrl("profiles/second.jpg");
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "   ", "\u2003\u3000"})
+    void missingProfileIsExplicitJsonNull(String profileKey) throws Exception {
+        setProfile(1, profileKey);
+        mvc.perform(get("/api/portfolio-images?size=1").header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[0].expertProfileImageUrl").hasJsonPath())
+                .andExpect(jsonPath("$.result.content[0].expertProfileImageUrl").value(nullValue()));
+        verify(imageUrlProvider).getImageUrl("portfolio/103.jpg");
+        verifyNoMoreInteractions(imageUrlProvider);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {" https://legacy.example/profile.jpg ", "//legacy.example/profile.jpg"})
+    void rejectsAnyUrlShapedProfileBeforeSigning(String profileKey) throws Exception {
+        setProfile(1, "profiles/valid.jpg");
+        setProfile(5, profileKey);
+        mvc.perform(get("/api/portfolio-images").header("Authorization", authorization))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"));
+        verifyNoInteractions(imageUrlProvider);
+    }
+
+    @Test
+    void profileSigningFailureReturnsInternalError() throws Exception {
+        setProfile(1, "profiles/failing.jpg");
+        when(imageUrlProvider.getImageUrl("profiles/failing.jpg"))
+                .thenThrow(new IllegalStateException("signing failed"));
+        mvc.perform(get("/api/portfolio-images").header("Authorization", authorization))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"));
+        verify(imageUrlProvider).getImageUrl("profiles/failing.jpg");
+    }
+
+    @Test
+    void openApiDocumentsNullableProfileUrlInsidePortfolioCard() throws Exception {
+        var response = mvc.perform(get("/api/v3/api-docs").with(httpBasic("swagger-test", "swagger-test")))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        JsonNode document = new JsonMapper().readTree(response.getContentAsByteArray());
+        JsonNode responseSchema = document.path("paths").path("/api/portfolio-images").path("get")
+                .path("responses").path("200").path("content").iterator().next().path("schema");
+        JsonNode pageSchema = resolveSchema(document, resolveSchema(document, responseSchema).path("properties").path("result"));
+        JsonNode cardSchema = resolveSchema(document, pageSchema.path("properties").path("content").path("items"));
+        JsonNode field = cardSchema.path("properties").path("expertProfileImageUrl");
+        assertThat(field.isMissingNode()).isFalse();
+        if (field.path("type").isArray()) {
+            assertThat(field.path("type").valueStream().map(JsonNode::asText)).contains("string", "null");
+        } else {
+            assertThat(field.path("type").asText()).isEqualTo("string");
+            assertThat(field.path("nullable").asBoolean()).isTrue();
+        }
+    }
+
+    private static JsonNode resolveSchema(JsonNode document, JsonNode schema) {
+        String reference = schema.path("$ref").asText("");
+        return reference.startsWith("#/") ? document.at(reference.substring(1)) : schema;
+    }
+
+    private void setProfile(int memberId, String profileKey) {
+        jdbc.update("UPDATE member SET profile_image = ? WHERE member_id = ?", profileKey, memberId);
     }
 
     private void insertImage(long id, long memberId, String specialty, String createdAt) {
