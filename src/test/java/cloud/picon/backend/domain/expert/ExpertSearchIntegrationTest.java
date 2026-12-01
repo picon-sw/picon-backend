@@ -316,7 +316,7 @@ class ExpertSearchIntegrationTest {
     }
 
     @Test
-    void listPhotoStylesKeepDirectSearchFiltersAndDetailContract() throws Exception {
+    void listAndDetailReturnTheSameMiddleStylesWithDirectSearchFilters() throws Exception {
         insertPhotoStyleHierarchy();
 
         mvc.perform(get("/api/experts").header("Authorization", authorization)
@@ -332,9 +332,9 @@ class ExpertSearchIntegrationTest {
 
         mvc.perform(get("/api/experts/1").header("Authorization", authorization))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.result.photoStyles[*].photoStyleId", contains(10, 100, 101, 102, 103, 104)))
-                .andExpect(jsonPath("$.result.photoStyles[2].name").value("Portrait"))
-                .andExpect(jsonPath("$.result.photoStyles[2].length()").value(2));
+                .andExpect(jsonPath("$.result.photoStyles[*].photoStyleId", contains(101, 102)))
+                .andExpect(jsonPath("$.result.photoStyles[*].name", contains("Portrait", "Celebration")))
+                .andExpect(jsonPath("$.result.photoStyles[0].length()").value(2));
     }
 
     private void insertPhotoStyleHierarchy() {

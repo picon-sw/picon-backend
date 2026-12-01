@@ -60,7 +60,8 @@ public interface ExpertControllerDocs {
 
     @Operation(summary = "전문가 상세 정보 조회", description = """
             등록 전문가 중 닉네임이 설정된 회원의 상세 정보를 조회합니다. 온보딩 완료 여부와 관계없이 조회할 수 있습니다.
-            specialties는 분야와 기본 가격, regions는 활동 지역, photoStyles는 ID 오름차순의 사진 스타일을 담습니다.
+            specialties는 분야와 기본 가격, regions는 활동 지역을 담습니다.
+            photoStyles는 전문가에게 직접 연결된 중분류를 ID 오름차순으로 반환합니다.
             관계 데이터가 없으면 해당 필드는 빈 배열입니다.
             profileImage는 만료될 수 있는 이미지 조회 URL이며, 이미지가 없으면 null입니다.
             rating과 reviewCount는 평점과 리뷰 수입니다. reviewSummary는 저장된 AI 리뷰 요약이며, 비어 있으면 null입니다.

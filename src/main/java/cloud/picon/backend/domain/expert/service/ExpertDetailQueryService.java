@@ -27,7 +27,7 @@ public class ExpertDetailQueryService {
         var specialties = List.copyOf(searchRepository.findSpecialties(ids).getOrDefault(expertId, List.of()));
         specialtyValidator.validate(expertId, specialties);
         var regions = List.copyOf(searchRepository.findRegions(ids).getOrDefault(expertId, List.of()));
-        var styles = List.copyOf(detailRepository.findPhotoStyles(expertId));
+        var styles = List.copyOf(searchRepository.findMiddlePhotoStyles(ids).getOrDefault(expertId, List.of()));
         String summary = expert.reviewSummary();
         // Unicode 공백만 있는 요약은 null로 반환하고, 내용이 있으면 저장값을 그대로 유지한다.
         if (summary != null && summary.codePoints().allMatch(codePoint -> Character.isWhitespace(codePoint)

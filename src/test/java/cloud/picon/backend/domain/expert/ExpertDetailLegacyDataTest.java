@@ -36,21 +36,22 @@ class ExpertDetailLegacyDataTest {
                     CREATE TABLE region (region_code BIGINT, first_depth VARCHAR(20),
                         second_depth VARCHAR(20), third_depth VARCHAR(20));
                     CREATE TABLE expert_region (member_id BIGINT, region_code BIGINT);
-                    CREATE TABLE photo_style (photo_style_id BIGINT, name VARCHAR(20));
+                    CREATE TABLE photo_style (photo_style_id BIGINT, name VARCHAR(20), upper_photo_style_id BIGINT);
                     CREATE TABLE expert_photo_style (member_id BIGINT, photo_style_id BIGINT);
                     INSERT INTO expert VALUES (1, 3, 4.8, 23, NULL);
                     INSERT INTO member VALUES (1, 'expert', NULL, NULL);
                     INSERT INTO favorite VALUES (99, 1), (99, 1);
                     INSERT INTO region VALUES (1, 'Seoul', NULL, NULL);
                     INSERT INTO expert_region VALUES (1, 1), (1, 1);
-                    INSERT INTO photo_style VALUES (10, 'Style A');
-                    INSERT INTO expert_photo_style VALUES (1, 10), (1, 10), (1, 999);
+                    INSERT INTO photo_style VALUES (100, 'Root', NULL), (10, 'Style A', 100), (20, 'Orphan', 999);
+                    INSERT INTO expert_photo_style VALUES (1, 10), (1, 10), (1, 20), (1, 999);
                     """);
 
             assertThat(detail.findExpert(1, 99)).get().extracting(ExpertDetailRepository.ExpertDetailRow::favorite)
                     .isEqualTo(true);
             assertThat(search.findRegions(List.of(1L)).get(1L)).containsExactly(new ExpertRegionResponse(1L, "Seoul"));
-            assertThat(detail.findPhotoStyles(1)).containsExactly(new ExpertPhotoStyleResponse(10L, "Style A"));
+            assertThat(search.findMiddlePhotoStyles(List.of(1L)).get(1L))
+                    .containsExactly(new ExpertPhotoStyleResponse(10L, "Style A"));
         }
     }
 }
