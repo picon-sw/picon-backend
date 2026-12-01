@@ -130,6 +130,22 @@ public class ExpertSearchRepository {
         return result;
     }
 
+    public Map<Long, List<ExpertPhotoStyleResponse>> findMiddlePhotoStyles(List<Long> ids) {
+        Map<Long, List<ExpertPhotoStyleResponse>> result = new HashMap<>();
+        jdbc.query("""
+                SELECT DISTINCT eps.member_id, ps.photo_style_id, ps.name
+                FROM expert_photo_style eps
+                JOIN photo_style ps ON ps.photo_style_id = eps.photo_style_id
+                JOIN photo_style parent ON parent.photo_style_id = ps.upper_photo_style_id
+                WHERE eps.member_id IN (:ids) AND parent.upper_photo_style_id IS NULL
+                ORDER BY eps.member_id, ps.photo_style_id
+                """, new MapSqlParameterSource("ids", ids), rs -> {
+            result.computeIfAbsent(rs.getLong("member_id"), ignored -> new ArrayList<>())
+                    .add(new ExpertPhotoStyleResponse(rs.getLong("photo_style_id"), rs.getString("name")));
+        });
+        return result;
+    }
+
     public Map<Long, String> findRepresentativeImages(List<Long> ids, Specialty specialty) {
         // 분야 우선, 생성 시각, ID 순으로 더 나은 후보가 없는 한 장만 조회한다.
         String sql = """

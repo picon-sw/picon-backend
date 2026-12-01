@@ -42,10 +42,12 @@ public class ExpertQueryService {
             }
         });
         var regions = repository.findRegions(ids);
+        var photoStyles = repository.findMiddlePhotoStyles(ids);
         var images = repository.findRepresentativeImages(ids, condition.specialty());
         var content = rows.stream().map(row -> new ExpertData(row.id(), row.nickname(), row.profileImage(),
                 images.get(row.id()), row.introduction(), List.copyOf(specialties.getOrDefault(row.id(), List.of())),
-                List.copyOf(regions.getOrDefault(row.id(), List.of())), row.careerYears(), row.rating(),
+                List.copyOf(regions.getOrDefault(row.id(), List.of())),
+                List.copyOf(photoStyles.getOrDefault(row.id(), List.of())), row.careerYears(), row.rating(),
                 row.reviewCount(), row.favorite())).toList();
         return new ExpertSearchData(content, condition.page(), condition.size(), total);
     }

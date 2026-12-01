@@ -29,7 +29,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
 import java.time.Instant;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -64,6 +68,8 @@ class ExpertSearchIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        // MySQL checks self-referencing foreign keys row by row during fixture cleanup.
+        jdbc.update("UPDATE photo_style SET upper_photo_style_id = NULL WHERE upper_photo_style_id IS NOT NULL");
         for (String table : new String[]{"favorite", "expert_image", "expert_region", "expert_photo_style", "expert_specialty", "expert", "photo_style", "region", "member"}) {
             jdbc.update("DELETE FROM " + table);
         }
@@ -274,8 +280,78 @@ class ExpertSearchIntegrationTest {
         verify(repository).findPage(any(), eq(99L));
         verify(repository).findSpecialties(anyList());
         verify(repository).findRegions(anyList());
+        verify(repository).findMiddlePhotoStyles(List.of(3L, 2L, 1L, 4L));
         verify(repository).findRepresentativeImages(anyList(), isNull());
         verifyNoMoreInteractions(repository);
+    }
+
+    @Test
+    void listPhotoStylesIncludeOnlyDirectMiddleStylesAndKeepPageOrder() throws Exception {
+        insertPhotoStyleHierarchy();
+
+        mvc.perform(get("/api/experts?size=3").header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(3, 2, 1)))
+                .andExpect(jsonPath("$.result.content[0].photoStyles").isArray())
+                .andExpect(jsonPath("$.result.content[0].photoStyles").isEmpty())
+                .andExpect(jsonPath("$.result.content[1].photoStyles[*].photoStyleId", contains(101)))
+                .andExpect(jsonPath("$.result.content[2].photoStyles[*].photoStyleId", contains(101, 102)))
+                .andExpect(jsonPath("$.result.content[2].photoStyles[*].name", contains("Portrait", "Celebration")))
+                .andExpect(jsonPath("$.result.content[2].photoStyles[0].length()").value(2))
+                .andExpect(jsonPath("$.result.totalElements").value(4))
+                .andExpect(jsonPath("$.result.totalPages").value(2))
+                .andExpect(jsonPath("$.result.last").value(false));
+
+        mvc.perform(get("/api/experts?size=3&page=1").header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(4)))
+                .andExpect(jsonPath("$.result.content[0].photoStyles").isArray())
+                .andExpect(jsonPath("$.result.content[0].photoStyles").isEmpty())
+                .andExpect(jsonPath("$.result.totalElements").value(4))
+                .andExpect(jsonPath("$.result.last").value(true));
+
+        verify(repository).findMiddlePhotoStyles(List.of(3L, 2L, 1L));
+        verify(repository).findMiddlePhotoStyles(List.of(4L));
+        verify(repository, times(2)).findMiddlePhotoStyles(anyList());
+    }
+
+    @Test
+    void listPhotoStylesKeepDirectSearchFiltersAndDetailContract() throws Exception {
+        insertPhotoStyleHierarchy();
+
+        mvc.perform(get("/api/experts").header("Authorization", authorization)
+                        .param("photoStyleId", "103").param("specialty", "SHOOTING")
+                        .param("keyword", "Passport").param("regionCode", "1111000000")
+                        .param("minCareerYears", "3").param("maxCareerYears", "3").param("sort", "latest"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(1)))
+                .andExpect(jsonPath("$.result.content[0].photoStyles[*].photoStyleId", contains(101, 102)))
+                .andExpect(jsonPath("$.result.content[0].photoStyles[0].name").value("Portrait"))
+                .andExpect(jsonPath("$.result.content[0].photoStyles[0].length()").value(2))
+                .andExpect(jsonPath("$.result.totalElements").value(1));
+
+        mvc.perform(get("/api/experts/1").header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.photoStyles[*].photoStyleId", contains(10, 100, 101, 102, 103, 104)))
+                .andExpect(jsonPath("$.result.photoStyles[2].name").value("Portrait"))
+                .andExpect(jsonPath("$.result.photoStyles[2].length()").value(2));
+    }
+
+    private void insertPhotoStyleHierarchy() {
+        jdbc.update("INSERT INTO photo_style (photo_style_id, name) VALUES (100, 'People')");
+        jdbc.update("""
+                INSERT INTO photo_style (photo_style_id, name, upper_photo_style_id)
+                VALUES (101, 'Portrait', 100), (102, 'Celebration', 100), (105, 'Unlinked parent', 100)
+                """);
+        jdbc.update("INSERT INTO photo_style (photo_style_id, name, upper_photo_style_id) VALUES (103, 'Passport', 105)");
+        jdbc.update("INSERT INTO photo_style (photo_style_id, name, upper_photo_style_id) VALUES (104, 'Too deep', 103)");
+        jdbc.update("""
+                INSERT INTO expert_photo_style (expert_photo_style_id, member_id, photo_style_id, created_at)
+                VALUES (101, 1, 102, CURRENT_TIMESTAMP), (102, 1, 101, CURRENT_TIMESTAMP),
+                       (103, 1, 100, CURRENT_TIMESTAMP), (104, 1, 103, CURRENT_TIMESTAMP),
+                       (105, 1, 104, CURRENT_TIMESTAMP), (106, 2, 101, CURRENT_TIMESTAMP),
+                       (107, 3, 100, CURRENT_TIMESTAMP)
+                """);
     }
 
     @Test
@@ -483,6 +559,28 @@ class ExpertSearchIntegrationTest {
                     .andExpect(jsonPath(example + ".message").value(error.getMessage()))
                     .andExpect(jsonPath(example + ".result").doesNotExist());
         }
+    }
+
+    @Test
+    void openApiDocumentsPhotoStylesOnExpertCards() throws Exception {
+        var response = mvc.perform(get("/api/v3/api-docs").with(httpBasic("swagger-test", "swagger-test")))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        JsonNode document = new JsonMapper().readTree(response.getContentAsByteArray());
+        JsonNode responseSchema = document.path("paths").path("/api/experts").path("get")
+                .path("responses").path("200").path("content").iterator().next().path("schema");
+        JsonNode page = resolveSchema(document, resolveSchema(document, responseSchema).path("properties").path("result"));
+        JsonNode card = resolveSchema(document, page.path("properties").path("content").path("items"));
+        JsonNode photoStyles = card.path("properties").path("photoStyles");
+        assertThat(photoStyles.path("type").asText()).isEqualTo("array");
+        JsonNode style = resolveSchema(document, photoStyles.path("items")).path("properties");
+        assertThat(style.path("photoStyleId").path("type").asText()).isEqualTo("integer");
+        assertThat(style.path("photoStyleId").path("format").asText()).isEqualTo("int64");
+        assertThat(style.path("name").path("type").asText()).isEqualTo("string");
+    }
+
+    private static JsonNode resolveSchema(JsonNode document, JsonNode schema) {
+        String reference = schema.path("$ref").asText("");
+        return reference.startsWith("#/") ? document.at(reference.substring(1)) : schema;
     }
 
     @Test
