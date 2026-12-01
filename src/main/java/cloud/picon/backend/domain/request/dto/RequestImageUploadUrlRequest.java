@@ -1,6 +1,6 @@
 package cloud.picon.backend.domain.request.dto;
 
-import cloud.picon.backend.domain.request.entity.RequestImageType;
+import cloud.picon.backend.domain.request.entity.enums.RequestImageType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;

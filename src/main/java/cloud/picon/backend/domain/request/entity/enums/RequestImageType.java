@@ -1,4 +1,4 @@
-package cloud.picon.backend.domain.request.entity;
+package cloud.picon.backend.domain.request.entity.enums;
 
 // 의뢰 사진 종류 (request_image.image_type)
 public enum RequestImageType {

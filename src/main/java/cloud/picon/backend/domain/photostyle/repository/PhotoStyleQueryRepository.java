@@ -24,6 +24,18 @@ public class PhotoStyleQueryRepository {
                         rs.getObject("upper_photo_style_id", Long.class)));
     }
 
+    // 대분류 → 중분류 → 소분류 계층의 맨 아래(소분류)인지
+    public boolean isLeaf(long photoStyleId) {
+        Integer count = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM photo_style leaf
+                JOIN photo_style middle ON middle.photo_style_id = leaf.upper_photo_style_id
+                JOIN photo_style top ON top.photo_style_id = middle.upper_photo_style_id
+                WHERE leaf.photo_style_id = ? AND top.upper_photo_style_id IS NULL
+                """, Integer.class, photoStyleId);
+        return count != null && count > 0;
+    }
+
     // upperId가 null이면 대분류에서, 아니면 그 하위 스타일에서 이름으로 찾음
     public static Optional<Long> findChild(List<PhotoStyleRow> rows, Long upperId, String name) {
         if (name == null) {
@@ -35,3 +47,4 @@ public class PhotoStyleQueryRepository {
                 .findFirst();
     }
 }
+

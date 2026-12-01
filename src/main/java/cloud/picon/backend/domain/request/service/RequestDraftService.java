@@ -31,7 +31,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static tools.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY;
@@ -73,7 +72,7 @@ public class RequestDraftService {
 
     public RequestDraftResponse draft(long memberId, RequestDraftRequest request) {
         requirePrivacyAgreement(memberId);
-        if (!isOwnedImageKey(request.imageKey(), memberId)) {
+        if (!RequestImageUploadService.RequestImageKey.isOwnedBy(request.imageKey(), memberId)) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         byte[] original = objectReader.read(request.imageKey(), MAX_IMAGE_BYTES)
@@ -126,12 +125,6 @@ public class RequestDraftService {
         if (!member.isOnboarded() || member.getPrivacyAgreedAt() == null) {
             throw new BusinessException(ErrorCode.ONBOARDING_REQUIRED);
         }
-    }
-
-    // 업로드 URL 발급 API가 만든 키 형식: requests/{회원 ID}/{UUID}.{확장자}
-    private static boolean isOwnedImageKey(String key, long memberId) {
-        return Pattern.matches("requests/" + memberId
-                + "/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)", key);
     }
 
     private RequestDraftResponse interpret(String response, RequestDraftRequest.ServiceType serviceType) {
@@ -241,4 +234,3 @@ public class RequestDraftService {
         return new BusinessException(RequestErrorCode.AI_SERVER_ERROR);
     }
 }
-

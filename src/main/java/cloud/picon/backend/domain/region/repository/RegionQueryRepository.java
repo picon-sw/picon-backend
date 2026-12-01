@@ -50,4 +50,18 @@ public class RegionQueryRepository {
                 rs.getLong("region_code"), rs.getString("first_depth"), rs.getString("second_depth"),
                 rs.getInt("expert_count")));
     }
+
+    // 지역 목록 API가 내려주는 지역(시군구, 시군구가 없는 시도)인지
+    public boolean isSelectable(long regionCode) {
+        Integer count = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM region r
+                WHERE r.region_code = :regionCode
+                  AND r.third_depth IS NULL
+                  AND (r.second_depth IS NOT NULL
+                       OR NOT EXISTS (SELECT 1 FROM region c
+                                      WHERE c.first_depth = r.first_depth AND c.second_depth IS NOT NULL))
+                """, new MapSqlParameterSource("regionCode", regionCode), Integer.class);
+        return count != null && count > 0;
+    }
 }
