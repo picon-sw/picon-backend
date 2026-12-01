@@ -25,17 +25,33 @@ public class RedisRequestDraftQuota implements RequestDraftQuota {
             end
             return count
             """, Long.class);
+    // 키가 있고 1 이상일 때만 줄여서 음수나 만료 없는 키가 생기지 않게 함
+    static final RedisScript<Long> DECREMENT_IF_POSITIVE = RedisScript.of("""
+            local count = tonumber(redis.call('GET', KEYS[1]) or '0')
+            if count > 0 then
+                return redis.call('DECR', KEYS[1])
+            end
+            return 0
+            """, Long.class);
 
     private final StringRedisTemplate redisTemplate;
 
     @Override
     public boolean tryAcquire(long memberId, int dailyLimit) {
-        String key = "request-draft:" + memberId + ":" + LocalDate.now(KOREA);
-        Long count = redisTemplate.execute(INCREMENT_WITH_EXPIRY, List.of(key),
+        Long count = redisTemplate.execute(INCREMENT_WITH_EXPIRY, List.of(key(memberId)),
                 String.valueOf(EXPIRY.toSeconds()));
         if (count == null) {
             throw new IllegalStateException("Unable to count request drafts");
         }
         return count <= dailyLimit;
+    }
+
+    @Override
+    public void release(long memberId) {
+        redisTemplate.execute(DECREMENT_IF_POSITIVE, List.of(key(memberId)));
+    }
+
+    private static String key(long memberId) {
+        return "request-draft:" + memberId + ":" + LocalDate.now(KOREA);
     }
 }

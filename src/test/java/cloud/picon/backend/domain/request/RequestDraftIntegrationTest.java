@@ -132,6 +132,7 @@ class RequestDraftIntegrationTest {
                 .andExpect(jsonPath("$.result.categoryId").value(91101))
                 .andExpect(jsonPath("$.result.moods").value(contains("BRIGHT", "NATURAL")))
                 .andExpect(jsonPath("$.result.requestText").value("자연광 아래에서 편안하게 찍고 싶어요."));
+        verify(quota, never()).release(anyLong());
 
         var image = ArgumentCaptor.forClass(String.class);
         verify(client).draft(ArgumentMatchers.contains("요청서 자동 채우기"), eq("SHOOTING"), image.capture());
@@ -139,6 +140,14 @@ class RequestDraftIntegrationTest {
         assertThat(sent[0]).isEqualTo((byte) 0xFF);
         assertThat(sent[1]).isEqualTo((byte) 0xD8);
         verify(quota).tryAcquire(MEMBER, 20);
+    }
+
+    @Test
+    void dailyLimitIsNotReleased() throws Exception {
+        when(quota.tryAcquire(anyLong(), anyInt())).thenReturn(false);
+
+        request("SHOOTING", KEY).andExpect(status().isTooManyRequests());
+        verify(quota, never()).release(anyLong());
     }
 
     @Test
@@ -218,6 +227,8 @@ class RequestDraftIntegrationTest {
         request("SHOOTING", KEY)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.valid").value(false));
+        // AI가 판단한 결과라 횟수는 그대로 사용
+        verify(quota, never()).release(anyLong());
     }
 
     @Test
@@ -289,6 +300,18 @@ class RequestDraftIntegrationTest {
         request("SHOOTING", KEY)
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("AI_SERVER_ERROR"));
+        verify(quota).release(MEMBER);
+    }
+
+    @Test
+    void aiFailureStillRespondsWhenReleaseFails() throws Exception {
+        when(client.draft(anyString(), anyString(), anyString()))
+                .thenThrow(new RequestDraftException(RequestDraftException.Kind.TIMEOUT, "Claude request timed out"));
+        doThrow(new IllegalStateException("redis down")).when(quota).release(MEMBER);
+
+        request("SHOOTING", KEY)
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("AI_SERVER_ERROR"));
     }
 
     @ParameterizedTest
@@ -299,6 +322,7 @@ class RequestDraftIntegrationTest {
         request("SHOOTING", KEY)
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("AI_SERVER_ERROR"));
+        verify(quota).release(MEMBER);
     }
 
     @Test

@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 
+import static cloud.picon.backend.domain.request.draft.RedisRequestDraftQuota.DECREMENT_IF_POSITIVE;
 import static cloud.picon.backend.domain.request.draft.RedisRequestDraftQuota.INCREMENT_WITH_EXPIRY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,6 +40,14 @@ class RedisRequestDraftQuotaTest {
         when(redisTemplate.execute(INCREMENT_WITH_EXPIRY, keys, "172800")).thenReturn(21L);
 
         assertThat(quota.tryAcquire(7, 20)).isFalse();
+    }
+
+    @Test
+    void releaseDecrementsOnlyPositiveCountOfToday() {
+        quota.release(7);
+
+        verify(redisTemplate).execute(DECREMENT_IF_POSITIVE, keys);
+        assertThat(DECREMENT_IF_POSITIVE.getScriptAsString()).contains("count > 0", "DECR");
     }
 
     @Test

@@ -87,10 +87,19 @@ public class RequestDraftService {
             return RequestDraftResponse.invalid();
         }
 
-        String response;
         try {
-            response = client.draft(loadPrompt(), request.serviceType().name(),
-                    Base64.getEncoder().encodeToString(jpeg.get()));
+            String response = callClaude(request.serviceType(), jpeg.get());
+            return interpret(response, request.serviceType());
+        } catch (RuntimeException e) {
+            // AI 결과를 받지 못하면 사용자 잘못이 아니므로 횟수를 돌려줌
+            releaseQuietly(memberId);
+            throw e;
+        }
+    }
+
+    private String callClaude(RequestDraftRequest.ServiceType serviceType, byte[] jpeg) {
+        try {
+            return client.draft(loadPrompt(), serviceType.name(), Base64.getEncoder().encodeToString(jpeg));
         } catch (RequestDraftException e) {
             log.warn("Request draft AI call failed: kind={}", e.kind());
             if (e.kind() == RequestDraftException.Kind.CONFIGURATION) {
@@ -98,7 +107,15 @@ public class RequestDraftService {
             }
             throw new BusinessException(RequestErrorCode.AI_SERVER_ERROR);
         }
-        return interpret(response, request.serviceType());
+    }
+
+    // 되돌리기가 실패해도 원래 오류를 그대로 응답
+    private void releaseQuietly(long memberId) {
+        try {
+            quota.release(memberId);
+        } catch (RuntimeException e) {
+            log.warn("Request draft quota release failed");
+        }
     }
 
     // 사진을 외부 AI로 보내므로 온보딩에서 개인정보 수집·이용에 동의한 회원만 허용
@@ -224,3 +241,4 @@ public class RequestDraftService {
         return new BusinessException(RequestErrorCode.AI_SERVER_ERROR);
     }
 }
+
