@@ -29,7 +29,8 @@ public class ExpertService {
         var content = data.content().stream().map(expert -> new ExpertResponse(
                 expert.expertId(), expert.nickname(), imageUrls.resolve(expert.profileImage(), urls),
                 imageUrls.resolve(expert.representativeImageKey(), urls), expert.introduction(), expert.specialties(),
-                expert.regions(), expert.careerYears(), expert.rating(), expert.reviewCount(), expert.isFavorite())).toList();
+                expert.regions(), expert.photoStyles(), expert.careerYears(), expert.rating(), expert.reviewCount(),
+                expert.isFavorite())).toList();
         return PageResponse.of(content, data.page(), data.size(), data.totalElements());
     }
 }

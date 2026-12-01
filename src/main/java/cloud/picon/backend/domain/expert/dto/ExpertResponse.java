@@ -8,6 +8,6 @@ import java.util.List;
 public record ExpertResponse(
         Long expertId, String nickname, String profileImage, String representativeImage,
         String introduction, List<ExpertSpecialtyResponse> specialties, List<ExpertRegionResponse> regions,
-        int careerYears, BigDecimal rating, int reviewCount, @JsonProperty("isFavorite") boolean isFavorite
+        List<ExpertPhotoStyleResponse> photoStyles, int careerYears, BigDecimal rating, int reviewCount, @JsonProperty("isFavorite") boolean isFavorite
 ) {
 }

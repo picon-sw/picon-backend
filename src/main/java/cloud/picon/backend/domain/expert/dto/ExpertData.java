@@ -6,6 +6,6 @@ import java.util.List;
 public record ExpertData(
         Long expertId, String nickname, String profileImage, String representativeImageKey,
         String introduction, List<ExpertSpecialtyResponse> specialties, List<ExpertRegionResponse> regions,
-        int careerYears, BigDecimal rating, int reviewCount, boolean isFavorite
+        List<ExpertPhotoStyleResponse> photoStyles, int careerYears, BigDecimal rating, int reviewCount, boolean isFavorite
 ) {
 }
