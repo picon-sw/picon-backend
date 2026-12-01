@@ -132,7 +132,7 @@ class ExpertSearchIntegrationTest {
 
     private ExpertSearchCondition condition(String keyword, Specialty specialty, Long style, Long region,
                                             Integer min, Integer max, Integer career, ExpertSort sort, int page, int size) {
-        return new ExpertSearchCondition(keyword, specialty, style, region, min, max, career, sort, page, size);
+        return new ExpertSearchCondition(keyword, specialty, style, region, min, max, career, null, sort, page, size);
     }
 
     private ExpertSearchData search(String keyword) {
@@ -290,6 +290,79 @@ class ExpertSearchIntegrationTest {
                 .andExpect(jsonPath("$.result.content[0].representativeImage").value("https://signed.example/portfolio/201.jpg"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "?maxCareerYears="})
+    void absentOrEmptyCareerMaximumKeepsDefaultSearch(String query) throws Exception {
+        mvc.perform(get("/api/experts" + query).header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(3, 2, 1, 4)))
+                .andExpect(jsonPath("$.result.totalElements").value(4));
+    }
+
+    @Test
+    void careerBoundsAreInclusiveAndIndependent() throws Exception {
+        jdbc.update("UPDATE expert SET career_years = 0 WHERE member_id = 2");
+        jdbc.update("UPDATE expert SET career_years = 2 WHERE member_id = 1");
+
+        assertCareerSearch("?maxCareerYears=0", 2);
+        assertCareerSearch("?maxCareerYears=2", 2, 1);
+        assertCareerSearch("?minCareerYears=2", 3, 1, 4);
+        assertCareerSearch("?minCareerYears=1&maxCareerYears=2", 1);
+        assertCareerSearch("?minCareerYears=2&maxCareerYears=2", 1);
+    }
+
+    private void assertCareerSearch(String query, Integer... expertIds) throws Exception {
+        mvc.perform(get("/api/experts" + query).header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(expertIds)))
+                .andExpect(jsonPath("$.result.totalElements").value(expertIds.length));
+    }
+
+    @Test
+    void careerMaximumCombinesWithExistingFilters() throws Exception {
+        jdbc.update("UPDATE expert SET career_years = 2 WHERE member_id IN (1, 3, 4)");
+
+        assertCareerSearch("?maxCareerYears=2", 3, 1, 4);
+        assertCareerSearch("?maxCareerYears=2&specialty=EDITING", 3, 1);
+        assertCareerSearch("?maxCareerYears=2&regionCode=1111000000", 1);
+        assertCareerSearch("?maxCareerYears=2&minPrice=40000&maxPrice=90000", 1);
+        assertCareerSearch("?maxCareerYears=2&photoStyleId=10", 1);
+        mvc.perform(get("/api/experts?maxCareerYears=2").param("keyword", "졸업")
+                        .header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(1)))
+                .andExpect(jsonPath("$.result.totalElements").value(1));
+        mvc.perform(get("/api/experts").header("Authorization", authorization)
+                        .param("minCareerYears", "1").param("maxCareerYears", "2")
+                        .param("keyword", "졸업").param("specialty", "SHOOTING")
+                        .param("minPrice", "40000").param("maxPrice", "90000")
+                        .param("photoStyleId", "10").param("regionCode", "1111000000"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(1)))
+                .andExpect(jsonPath("$.result.totalElements").value(1));
+    }
+
+    @Test
+    void careerMaximumPreservesSortAndPagination() throws Exception {
+        jdbc.update("UPDATE expert SET career_years = 2 WHERE member_id IN (1, 2, 4)");
+
+        assertCareerSearch("?maxCareerYears=2&sort=rating", 2, 1, 4);
+        mvc.perform(get("/api/experts?maxCareerYears=2&sort=latest&size=2")
+                        .header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(4, 2)))
+                .andExpect(jsonPath("$.result.totalElements").value(3))
+                .andExpect(jsonPath("$.result.totalPages").value(2))
+                .andExpect(jsonPath("$.result.last").value(false));
+        mvc.perform(get("/api/experts?maxCareerYears=2&sort=latest&size=2&page=1")
+                        .header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(1)))
+                .andExpect(jsonPath("$.result.totalElements").value(3))
+                .andExpect(jsonPath("$.result.totalPages").value(2))
+                .andExpect(jsonPath("$.result.last").value(true));
+    }
+
     @Test
     void httpRepresentativeImageUsesFieldPriorityAndTieBreak() throws Exception {
         mvc.perform(get("/api/experts").header("Authorization", authorization)
@@ -327,7 +400,9 @@ class ExpertSearchIntegrationTest {
             "specialty=SHOOTING_EDITING", "specialty=unknown", "page=-1", "page=abc", "page=2147483648",
             "size=0", "size=-1", "size=101", "size=abc", "minPrice=-1", "maxPrice=-1",
             "minPrice=10&maxPrice=9", "minPrice=abc", "maxPrice=2147483648",
-            "minCareerYears=-1", "minCareerYears=abc", "photoStyleId=abc", "regionCode=abc"})
+            "minCareerYears=-1", "minCareerYears=abc", "photoStyleId=abc", "regionCode=abc",
+            "minCareerYears=3&maxCareerYears=2", "maxCareerYears=-1", "maxCareerYears=abc",
+            "maxCareerYears=1.5", "maxCareerYears=2147483648"})
     void httpInvalidParametersReturn400WithoutQueries(String query) throws Exception {
         mvc.perform(get("/api/experts?" + query).header("Authorization", authorization))
                 .andExpect(status().isBadRequest())
@@ -395,6 +470,11 @@ class ExpertSearchIntegrationTest {
         var response = mvc.perform(get("/api/v3/api-docs").with(httpBasic("swagger-test", "swagger-test")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath(operation + ".parameters[?(@.name == 'memberId')]").isEmpty());
+        String maxCareerYears = operation + ".parameters[?(@.name == 'maxCareerYears')]";
+        response.andExpect(jsonPath(maxCareerYears + ".in", contains("query")))
+                .andExpect(jsonPath(maxCareerYears + ".required", contains(false)))
+                .andExpect(jsonPath(maxCareerYears + ".schema.type", contains("integer")))
+                .andExpect(jsonPath(maxCareerYears + ".schema.minimum", contains(0)));
         for (ErrorCode error : new ErrorCode[]{ErrorCode.INVALID_REQUEST, ErrorCode.UNAUTHORIZED, ErrorCode.INTERNAL_ERROR}) {
             String example = operation + ".responses['" + error.getStatus().value()
                     + "'].content['application/json'].examples['" + error.getCode() + "'].value";
@@ -407,7 +487,7 @@ class ExpertSearchIntegrationTest {
 
     @Test
     void tokenMissingOrInvalidReturns401() throws Exception {
-        mvc.perform(get("/api/experts")).andExpect(status().isUnauthorized())
+        mvc.perform(get("/api/experts?maxCareerYears=2")).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
         mvc.perform(get("/api/experts").header("Authorization", "Bearer invalid"))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHORIZED"));

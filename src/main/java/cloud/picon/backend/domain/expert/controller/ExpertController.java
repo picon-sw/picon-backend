@@ -33,12 +33,13 @@ public class ExpertController implements ExpertControllerDocs {
             @RequestParam(required = false) Integer minPrice,
             @RequestParam(required = false) Integer maxPrice,
             @RequestParam(required = false) Integer minCareerYears,
+            @RequestParam(required = false) Integer maxCareerYears,
             @RequestParam(required = false) String sort,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @LoginMemberId Long memberId) {
         ExpertSearchCondition condition = new ExpertSearchCondition(keyword, specialty, photoStyleId, regionCode,
-                minPrice, maxPrice, minCareerYears, ExpertSort.from(sort == null ? "rating" : sort), page, size);
+                minPrice, maxPrice, minCareerYears, maxCareerYears, ExpertSort.from(sort == null ? "rating" : sort), page, size);
         return ResponseEntity.ok(ApiResponse.onSuccess(expertService.search(condition, memberId)));
     }
 
