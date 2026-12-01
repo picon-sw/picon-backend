@@ -7,7 +7,9 @@ import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import java.io.IOException;
 import java.util.Optional;
@@ -20,9 +22,7 @@ public class S3ClientObjectReader implements S3ObjectReader {
 
     @Override
     public Optional<byte[]> read(String key, long maxBytes) {
-        if (!StringUtils.hasText(properties.bucket())) {
-            throw new IllegalStateException("S3 버킷 설정이 필요합니다.");
-        }
+        requireBucket();
         GetObjectRequest request = GetObjectRequest.builder()
                 .bucket(properties.bucket())
                 .key(key)
@@ -44,6 +44,35 @@ public class S3ClientObjectReader implements S3ObjectReader {
         } catch (IOException | RuntimeException e) {
             // SDK 메시지와 원인에는 객체 키 등이 담길 수 있어 넘기지 않음
             throw new IllegalStateException("Unable to read object");
+        }
+    }
+
+    @Override
+    public boolean exists(String key) {
+        requireBucket();
+        HeadObjectRequest request = HeadObjectRequest.builder()
+                .bucket(properties.bucket())
+                .key(key)
+                .build();
+        try {
+            s3Client.getObject().headObject(request);
+            return true;
+        } catch (NoSuchKeyException e) {
+            return false;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return false;
+            }
+            throw new IllegalStateException("Unable to check object");
+        } catch (RuntimeException e) {
+            // SDK 메시지와 원인에는 객체 키 등이 담길 수 있어 넘기지 않음
+            throw new IllegalStateException("Unable to check object");
+        }
+    }
+
+    private void requireBucket() {
+        if (!StringUtils.hasText(properties.bucket())) {
+            throw new IllegalStateException("S3 버킷 설정이 필요합니다.");
         }
     }
 }

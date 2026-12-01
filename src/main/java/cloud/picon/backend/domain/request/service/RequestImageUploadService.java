@@ -2,13 +2,15 @@ package cloud.picon.backend.domain.request.service;
 
 import cloud.picon.backend.domain.request.dto.RequestImageUploadUrlRequest;
 import cloud.picon.backend.domain.request.dto.RequestImageUploadUrlResponse;
-import cloud.picon.backend.domain.request.entity.RequestImageType;
+import cloud.picon.backend.domain.request.entity.enums.RequestImageType;
 import cloud.picon.backend.global.apipayload.code.ErrorCode;
 import cloud.picon.backend.global.apipayload.exception.BusinessException;
 import cloud.picon.backend.global.s3.S3Properties;
 import cloud.picon.backend.global.s3.S3UploadUrlProvider;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 import java.util.List;
 import java.util.Map;
@@ -62,6 +64,13 @@ public class RequestImageUploadService {
 
         static String newKey(long memberId, String extension) {
             return prefix(memberId) + UUID.randomUUID() + "." + extension;
+        }
+
+        // 이 API가 해당 회원에게 만들어 준 형식의 키인지: requests/{회원 ID}/{UUID}.{확장자}
+        static boolean isOwnedBy(String key, long memberId) {
+            return key != null && Pattern.matches(Pattern.quote(prefix(memberId))
+                    + "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.("
+                    + String.join("|", new TreeSet<>(EXTENSIONS.values())) + ")", key);
         }
     }
 }

@@ -9,4 +9,11 @@ public class LocalFakeObjectReader implements S3ObjectReader {
     public Optional<byte[]> read(String key, long maxBytes) {
         return Optional.empty();
     }
+
+
+    // 로컬에서 요청서 등록을 시험할 수 있게 업로드된 것으로 처리
+    @Override
+    public boolean exists(String key) {
+        return true;
+    }
 }

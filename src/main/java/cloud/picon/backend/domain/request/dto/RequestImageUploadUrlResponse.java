@@ -1,6 +1,6 @@
 package cloud.picon.backend.domain.request.dto;
 
-import cloud.picon.backend.domain.request.entity.RequestImageType;
+import cloud.picon.backend.domain.request.entity.enums.RequestImageType;
 
 import java.util.List;
 
