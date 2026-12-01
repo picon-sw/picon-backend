@@ -1,13 +1,11 @@
 package cloud.picon.backend.domain.expert.repository;
 
-import cloud.picon.backend.domain.expert.dto.ExpertPhotoStyleResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
-import java.util.List;
 import java.util.Optional;
 
 @Repository
@@ -36,15 +34,6 @@ public class ExpertDetailRepository {
                         rs.getString("profile_image"), rs.getString("introduction"), rs.getInt("career_years"),
                         rs.getBigDecimal("avg_rating"), rs.getInt("review_count"), rs.getString("review_summary"),
                         rs.getBoolean("favorite"))).stream().findFirst();
-    }
-
-    public List<ExpertPhotoStyleResponse> findPhotoStyles(long expertId) {
-        return jdbc.query("""
-                SELECT DISTINCT ps.photo_style_id, ps.name
-                FROM expert_photo_style eps JOIN photo_style ps ON ps.photo_style_id = eps.photo_style_id
-                WHERE eps.member_id = :expertId ORDER BY ps.photo_style_id
-                """, new MapSqlParameterSource("expertId", expertId),
-                (rs, index) -> new ExpertPhotoStyleResponse(rs.getLong("photo_style_id"), rs.getString("name")));
     }
 
     public boolean existsVisibleExpert(long expertId) {

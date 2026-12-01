@@ -61,6 +61,8 @@ class ExpertDetailIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        // Clear self-references before removing the test catalog.
+        jdbc.update("UPDATE photo_style SET upper_photo_style_id = NULL WHERE upper_photo_style_id IS NOT NULL");
         for (String table : new String[]{"favorite", "expert_region", "expert_photo_style", "expert_specialty", "expert", "region", "photo_style", "member"}) {
             jdbc.update("DELETE FROM " + table);
         }
@@ -81,8 +83,15 @@ class ExpertDetailIntegrationTest {
         jdbc.update("INSERT INTO expert_specialty(member_id,name,base_price,created_at,updated_at) VALUES (1,'SHOOTING',80000,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),(1,'EDITING',30000,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)");
         jdbc.update("INSERT INTO region(region_code,first_depth,second_depth,third_depth) VALUES (1111000000,'서울특별시','종로구',NULL),(1165000000,'서울특별시','서초구','서초동')");
         jdbc.update("INSERT INTO expert_region(member_id,region_code,created_at) VALUES (1,1165000000,CURRENT_TIMESTAMP),(1,1111000000,CURRENT_TIMESTAMP)");
-        jdbc.update("INSERT INTO photo_style(photo_style_id,name) VALUES (20,'프로필사진'),(10,'졸업사진')");
-        jdbc.update("INSERT INTO expert_photo_style(member_id,photo_style_id,created_at) VALUES (1,20,CURRENT_TIMESTAMP),(1,10,CURRENT_TIMESTAMP)");
+        jdbc.update("INSERT INTO photo_style (photo_style_id, name) VALUES (100, 'People')");
+        jdbc.update("INSERT INTO photo_style(photo_style_id,name,upper_photo_style_id) VALUES (20,'프로필사진',100),(10,'졸업사진',100)");
+        jdbc.update("""
+                INSERT INTO photo_style (photo_style_id, name, upper_photo_style_id)
+                VALUES (21, 'Other expert style', 100), (101, 'Passport', 21)
+                """);
+        jdbc.update("INSERT INTO photo_style (photo_style_id, name, upper_photo_style_id) VALUES (102, 'Too deep', 101)");
+        jdbc.update("INSERT INTO expert_photo_style(member_id,photo_style_id,created_at) VALUES (1,20,CURRENT_TIMESTAMP),(1,10,CURRENT_TIMESTAMP),"
+                + "(1,100,CURRENT_TIMESTAMP),(1,101,CURRENT_TIMESTAMP),(1,102,CURRENT_TIMESTAMP),(3,21,CURRENT_TIMESTAMP)");
         jdbc.update("INSERT INTO favorite(member_id,expert_member_id,created_at) VALUES (99,1,CURRENT_TIMESTAMP),(98,2,CURRENT_TIMESTAMP)");
         authorization = "Bearer " + jwtProvider.createAccessToken(99L);
         when(imageUrlProvider.getImageUrl(anyString())).thenAnswer(invocation -> {
@@ -130,12 +139,34 @@ class ExpertDetailIntegrationTest {
                 .andExpect(jsonPath("$.result.representativeImage").doesNotExist())
                 .andExpect(jsonPath("$.result.reviews").doesNotExist());
         verify(detailRepository).findExpert(1, 99);
-        verify(detailRepository).findPhotoStyles(1);
+        verify(searchRepository).findMiddlePhotoStyles(List.of(1L));
         verify(searchRepository).findSpecialties(List.of(1L));
         verify(searchRepository).findRegions(List.of(1L));
         verifyNoMoreInteractions(detailRepository, searchRepository);
         verify(imageUrlProvider).getImageUrl("profiles/서하 a+b.jpg");
         verifyNoMoreInteractions(imageUrlProvider);
+    }
+
+    @Test
+    void returnsTheDirectlyLinkedMiddleStyleForAnotherExpert() throws Exception {
+        jdbc.update("INSERT INTO expert_photo_style (member_id, photo_style_id, created_at) VALUES (2, 21, CURRENT_TIMESTAMP)");
+
+        mvc.perform(get("/api/experts/2").header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.photoStyles[*].photoStyleId", contains(21)))
+                .andExpect(jsonPath("$.result.photoStyles[0].name").value("Other expert style"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {100, 101, 102})
+    void directLinksOutsideTheMiddleLevelReturnAnEmptyArray(int styleId) throws Exception {
+        jdbc.update("INSERT INTO expert_photo_style (member_id, photo_style_id, created_at) VALUES (2, ?, CURRENT_TIMESTAMP)",
+                styleId);
+
+        mvc.perform(get("/api/experts/2").header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.photoStyles").isArray())
+                .andExpect(jsonPath("$.result.photoStyles").isEmpty());
     }
 
     @Test
