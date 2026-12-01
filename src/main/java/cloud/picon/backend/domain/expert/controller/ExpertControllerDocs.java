@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -48,7 +49,11 @@ public interface ExpertControllerDocs {
     })
     ResponseEntity<cloud.picon.backend.global.apipayload.ApiResponse<PageResponse<ExpertResponse>>> search(
             String keyword, Specialty specialty, Long photoStyleId, Long regionCode,
-            Integer minPrice, Integer maxPrice, Integer minCareerYears, String sort, int page, int size,
+            Integer minPrice, Integer maxPrice, Integer minCareerYears,
+            @Parameter(description = "포함 경력 상한(연수). minCareerYears와 함께 사용할 수 있습니다. "
+                    + "하한이 상한보다 크면 400 INVALID_REQUEST이며, 생략하면 기존 검색 동작을 유지합니다.",
+                    schema = @Schema(type = "integer", format = "int32", minimum = "0")) Integer maxCareerYears,
+            String sort, int page, int size,
             @Parameter(hidden = true) Long memberId);
 
     @Operation(summary = "전문가 상세 정보 조회", description = """

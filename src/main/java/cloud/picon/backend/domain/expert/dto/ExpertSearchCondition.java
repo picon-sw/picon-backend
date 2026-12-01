@@ -6,7 +6,7 @@ import cloud.picon.backend.global.apipayload.exception.BusinessException;
 
 public record ExpertSearchCondition(
         String keyword, Specialty specialty, Long photoStyleId, Long regionCode,
-        Integer minPrice, Integer maxPrice, Integer minCareerYears,
+        Integer minPrice, Integer maxPrice, Integer minCareerYears, Integer maxCareerYears,
         ExpertSort sort, int page, int size
 ) {
     public ExpertSearchCondition {
@@ -14,7 +14,9 @@ public record ExpertSearchCondition(
         if (page < 0 || size < 1 || size > 100 || sort == null
                 || (minPrice != null && minPrice < 0) || (maxPrice != null && maxPrice < 0)
                 || (minPrice != null && maxPrice != null && minPrice > maxPrice)
-                || (minCareerYears != null && minCareerYears < 0)) {
+                || (minCareerYears != null && minCareerYears < 0)
+                || (maxCareerYears != null && maxCareerYears < 0)
+                || (minCareerYears != null && maxCareerYears != null && minCareerYears > maxCareerYears)) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
     }

@@ -71,6 +71,10 @@ public class ExpertSearchRepository {
             sql.append("AND e.career_years >= :minCareerYears\n");
             parameters.addValue("minCareerYears", condition.minCareerYears());
         }
+        if (condition.maxCareerYears() != null) {
+            sql.append("AND e.career_years <= :maxCareerYears\n");
+            parameters.addValue("maxCareerYears", condition.maxCareerYears());
+        }
         return new Filter(sql.toString(), parameters);
     }
 
