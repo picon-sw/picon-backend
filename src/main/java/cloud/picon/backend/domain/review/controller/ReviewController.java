@@ -2,6 +2,7 @@ package cloud.picon.backend.domain.review.controller;
 
 import cloud.picon.backend.domain.review.dto.ReviewCreateRequest;
 import cloud.picon.backend.domain.review.dto.ReviewResponse;
+import cloud.picon.backend.domain.review.dto.ReviewSort;
 import cloud.picon.backend.domain.review.service.ExpertReviewQueryService;
 import cloud.picon.backend.domain.review.service.ReviewRegistrationService;
 import cloud.picon.backend.global.apipayload.ApiResponse;
@@ -38,10 +39,10 @@ public class ReviewController implements ReviewControllerDocs {
     @GetMapping("/experts/{expertId}/reviews")
     public ResponseEntity<ApiResponse<PageResponse<ReviewResponse>>> findReviews(@PathVariable long expertId,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
-            @LoginMemberId Long memberId) {
+            @RequestParam(required = false) String sort, @LoginMemberId Long memberId) {
         if (expertId <= 0 || page < 0 || size < 1 || size > 100) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
-        return ResponseEntity.ok(ApiResponse.onSuccess(query.findReviews(expertId, page, size)));
+        return ResponseEntity.ok(ApiResponse.onSuccess(query.findReviews(expertId, page, size, ReviewSort.from(sort))));
     }
 }
