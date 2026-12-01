@@ -1,5 +1,6 @@
 package cloud.picon.backend.domain.review.repository;
 
+import cloud.picon.backend.domain.review.dto.ReviewSort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -104,13 +105,18 @@ public class ReviewRepository {
         return Objects.requireNonNull(key.getKey(), "Review insert did not return a generated ID").longValue();
     }
 
-    public List<ReviewRow> findPage(long expertId, int size, long offset) {
+    public List<ReviewRow> findPage(long expertId, int size, long offset, ReviewSort sort) {
+        String ratingOrder = switch (sort) {
+            case LATEST -> "";
+            case RATING_HIGH -> "v.rating DESC, ";
+            case RATING_LOW -> "v.rating ASC, ";
+        };
         return jdbc.query("""
                 SELECT v.review_id, v.rating, v.review_tags, v.review_content, v.created_at
-                """ + EXPERT_REVIEWS + """
-                ORDER BY v.created_at DESC, v.review_id DESC
+                """ + EXPERT_REVIEWS + ("""
+                ORDER BY %sv.created_at DESC, v.review_id DESC
                 LIMIT :size OFFSET :offset
-                """, Map.of("expertId", expertId, "size", size, "offset", offset),
+                """).formatted(ratingOrder), Map.of("expertId", expertId, "size", size, "offset", offset),
                 (rs, rowNum) -> new ReviewRow(rs.getLong("review_id"), rs.getInt("rating"),
                         rs.getString("review_tags"), rs.getString("review_content"),
                         rs.getObject("created_at", LocalDateTime.class)));

@@ -5,6 +5,8 @@ import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -26,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.is;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -301,5 +304,89 @@ class ReviewApiIntegrationTest {
         mvc.perform(get("/api/experts/10/reviews?size=101").with(jwt().jwt(token -> token.subject("1"))))
                 .andExpect(status().isBadRequest());
         mvc.perform(get("/api/experts/10/reviews")).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+            "OMITTED, 408, 412, 410, 413, 409",
+            "latest, 408, 412, 410, 413, 409",
+            "ratingHigh, 412, 410, 409, 408, 413",
+            "ratingLow, 413, 408, 412, 410, 409"
+    }, nullValues = "OMITTED")
+    void appliesReviewSortAcrossPages(String sort, int first, int second, int third, int fourth, int fifth)
+            throws Exception {
+        jdbc.update("INSERT INTO `request` VALUES (105, 1), (106, 2), (107, 3)");
+        jdbc.update("INSERT INTO proposal VALUES (205, 105, 10), (206, 106, 10), (207, 107, 10)");
+        jdbc.update("INSERT INTO reservation VALUES (305, 205, 'COMPLETED'), (306, 206, 'COMPLETED'), (307, 207, 'COMPLETED')");
+        jdbc.update("""
+                INSERT INTO review (review_id,reservation_id,rating,review_tags,review_content,created_at,updated_at)
+                VALUES (409,301,5,NULL,NULL,'2026-11-24 00:00:00','2026-11-24 00:00:00'),
+                       (410,302,5,NULL,NULL,'2026-11-26 00:00:00','2026-11-26 00:00:00'),
+                       (411,303,5,NULL,NULL,'2026-11-27 00:00:00','2026-11-27 00:00:00'),
+                       (412,305,5,NULL,NULL,'2026-11-26 00:00:00','2026-11-26 00:00:00'),
+                       (413,306,1,NULL,NULL,'2026-11-25 00:00:00','2026-11-25 00:00:00'),
+                       (408,307,3,NULL,NULL,'2026-11-27 00:00:00','2026-11-27 00:00:00')
+                """);
+
+        var request = get("/api/experts/10/reviews").with(jwt().jwt(token -> token.subject("1")));
+        if (sort != null) {
+            request.param("sort", sort);
+        }
+        mvc.perform(request)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.page").value(0))
+                .andExpect(jsonPath("$.result.size").value(20))
+                .andExpect(jsonPath("$.result.totalElements").value(5))
+                .andExpect(jsonPath("$.result.content[*].reviewId", is(List.of(first, second, third, fourth, fifth))));
+
+        for (int page = 0; page < 2; page++) {
+            var paged = get("/api/experts/10/reviews").with(jwt().jwt(token -> token.subject("1")))
+                    .param("page", Integer.toString(page)).param("size", "3");
+            if (sort != null) {
+                paged.param("sort", sort);
+            }
+            mvc.perform(paged)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.page").value(page))
+                    .andExpect(jsonPath("$.result.size").value(3))
+                    .andExpect(jsonPath("$.result.totalElements").value(5))
+                    .andExpect(jsonPath("$.result.totalPages").value(2))
+                    .andExpect(jsonPath("$.result.last").value(page == 1))
+                    .andExpect(jsonPath("$.result.content[*].reviewId",
+                            is(page == 0 ? List.of(first, second, third) : List.of(fourth, fifth))));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"unknown", "ratingHIGH", "oldest", "", " ", " latest "})
+    void rejectsInvalidReviewSort(String sort) throws Exception {
+        mvc.perform(get("/api/experts/10/reviews").param("sort", sort).with(jwt().jwt(token -> token.subject("1"))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0/reviews", "bad/reviews", "10/reviews?page=-1", "10/reviews?page=bad",
+            "10/reviews?size=0", "10/reviews?size=101", "10/reviews?size=bad"})
+    void rejectsInvalidExpertIdAndPagination(String path) throws Exception {
+        mvc.perform(get("/api/experts/" + path).with(jwt().jwt(token -> token.subject("1"))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"latest", "ratingHigh", "ratingLow"})
+    void acceptsMaximumPageSizeForAnExpertWithoutReviews(String sort) throws Exception {
+        var request = get("/api/experts/30/reviews?size=100").with(jwt().jwt(token -> token.subject("1")));
+        if (sort != null) {
+            request.param("sort", sort);
+        }
+        mvc.perform(request)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content").isEmpty())
+                .andExpect(jsonPath("$.result.page").value(0))
+                .andExpect(jsonPath("$.result.size").value(100))
+                .andExpect(jsonPath("$.result.totalElements").value(0))
+                .andExpect(jsonPath("$.result.totalPages").value(0))
+                .andExpect(jsonPath("$.result.last").value(true));
     }
 }
