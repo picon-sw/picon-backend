@@ -52,6 +52,7 @@ class RequestDraftIntegrationTest {
     private static final long MEMBER = 9007;
     private static final String KEY = "requests/9007/123e4567-e89b-12d3-a456-426614174000.jpg";
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final RequestDraftQuota.Ticket TICKET = new RequestDraftQuota.Ticket("request-draft:9007:test");
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -75,7 +76,7 @@ class RequestDraftIntegrationTest {
         insertStyle(921, "기념", 902L);
         insertStyle(92101, "생일", 921L);
         when(objectReader.read(eq(KEY), anyLong())).thenReturn(Optional.of(jpeg(400, 300)));
-        when(quota.tryAcquire(anyLong(), anyInt())).thenReturn(true);
+        when(quota.tryAcquire(anyLong(), anyInt())).thenReturn(Optional.of(TICKET));
         authorization = "Bearer " + jwtProvider.createAccessToken(MEMBER);
     }
 
@@ -132,7 +133,7 @@ class RequestDraftIntegrationTest {
                 .andExpect(jsonPath("$.result.categoryId").value(91101))
                 .andExpect(jsonPath("$.result.moods").value(contains("BRIGHT", "NATURAL")))
                 .andExpect(jsonPath("$.result.requestText").value("자연광 아래에서 편안하게 찍고 싶어요."));
-        verify(quota, never()).release(anyLong());
+        verify(quota, never()).release(any());
 
         var image = ArgumentCaptor.forClass(String.class);
         verify(client).draft(ArgumentMatchers.contains("요청서 자동 채우기"), eq("SHOOTING"), image.capture());
@@ -144,10 +145,10 @@ class RequestDraftIntegrationTest {
 
     @Test
     void dailyLimitIsNotReleased() throws Exception {
-        when(quota.tryAcquire(anyLong(), anyInt())).thenReturn(false);
+        when(quota.tryAcquire(anyLong(), anyInt())).thenReturn(Optional.empty());
 
         request("SHOOTING", KEY).andExpect(status().isTooManyRequests());
-        verify(quota, never()).release(anyLong());
+        verify(quota, never()).release(any());
     }
 
     @Test
@@ -228,7 +229,7 @@ class RequestDraftIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.valid").value(false));
         // AI가 판단한 결과라 횟수는 그대로 사용
-        verify(quota, never()).release(anyLong());
+        verify(quota, never()).release(any());
     }
 
     @Test
@@ -284,7 +285,7 @@ class RequestDraftIntegrationTest {
 
     @Test
     void dailyLimitStopsBeforeAi() throws Exception {
-        when(quota.tryAcquire(anyLong(), anyInt())).thenReturn(false);
+        when(quota.tryAcquire(anyLong(), anyInt())).thenReturn(Optional.empty());
 
         request("SHOOTING", KEY)
                 .andExpect(status().isTooManyRequests())
@@ -300,14 +301,14 @@ class RequestDraftIntegrationTest {
         request("SHOOTING", KEY)
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("AI_SERVER_ERROR"));
-        verify(quota).release(MEMBER);
+        verify(quota).release(TICKET);
     }
 
     @Test
     void aiFailureStillRespondsWhenReleaseFails() throws Exception {
         when(client.draft(anyString(), anyString(), anyString()))
                 .thenThrow(new RequestDraftException(RequestDraftException.Kind.TIMEOUT, "Claude request timed out"));
-        doThrow(new IllegalStateException("redis down")).when(quota).release(MEMBER);
+        doThrow(new IllegalStateException("redis down")).when(quota).release(TICKET);
 
         request("SHOOTING", KEY)
                 .andExpect(status().isBadGateway())
@@ -322,7 +323,7 @@ class RequestDraftIntegrationTest {
         request("SHOOTING", KEY)
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("AI_SERVER_ERROR"));
-        verify(quota).release(MEMBER);
+        verify(quota).release(TICKET);
     }
 
     @Test

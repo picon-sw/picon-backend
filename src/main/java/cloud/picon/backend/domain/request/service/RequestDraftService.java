@@ -78,9 +78,8 @@ public class RequestDraftService {
         }
         byte[] original = objectReader.read(request.imageKey(), MAX_IMAGE_BYTES)
                 .orElseThrow(() -> new BusinessException(RequestErrorCode.IMAGE_NOT_FOUND));
-        if (!quota.tryAcquire(memberId, properties.dailyLimit())) {
-            throw new BusinessException(RequestErrorCode.TOO_MANY_REQUESTS);
-        }
+        RequestDraftQuota.Ticket ticket = quota.tryAcquire(memberId, properties.dailyLimit())
+                .orElseThrow(() -> new BusinessException(RequestErrorCode.TOO_MANY_REQUESTS));
         // 사진 파일로 읽을 수 없으면 AI를 부르지 않고 분석 불가로 처리
         var jpeg = resizer.toJpeg(original, properties.imageMaxEdge());
         if (jpeg.isEmpty()) {
@@ -92,7 +91,7 @@ public class RequestDraftService {
             return interpret(response, request.serviceType());
         } catch (RuntimeException e) {
             // AI 결과를 받지 못하면 사용자 잘못이 아니므로 횟수를 돌려줌
-            releaseQuietly(memberId);
+            releaseQuietly(ticket);
             throw e;
         }
     }
@@ -110,9 +109,10 @@ public class RequestDraftService {
     }
 
     // 되돌리기가 실패해도 원래 오류를 그대로 응답
-    private void releaseQuietly(long memberId) {
+    // 되돌리기가 실패해도 원래 오류를 그대로 응답
+    private void releaseQuietly(RequestDraftQuota.Ticket ticket) {
         try {
-            quota.release(memberId);
+            quota.release(ticket);
         } catch (RuntimeException e) {
             log.warn("Request draft quota release failed");
         }
