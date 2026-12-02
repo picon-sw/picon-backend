@@ -55,8 +55,6 @@ class ReviewApiIntegrationTest {
     @BeforeEach
     void setUp() {
         recreateSchema("review/repository-fixture.sql");
-        jdbc.execute("CREATE TABLE member (member_id BIGINT PRIMARY KEY, nickname VARCHAR(20))");
-        jdbc.update("INSERT INTO member VALUES (10, 'Expert A'), (20, 'Expert B'), (30, 'Expert C')");
         jdbc.execute("ALTER TABLE expert ADD review_count INT NOT NULL DEFAULT 0");
         jdbc.execute("ALTER TABLE expert ADD avg_rating DECIMAL(2,1) NOT NULL DEFAULT 0.0");
         // Emulate MySQL's JSON text round trip. Native H2 JSON binding is tested separately.
@@ -64,7 +62,7 @@ class ReviewApiIntegrationTest {
     }
 
     void recreateSchema(String fixture) {
-        for (String table : new String[]{"review", "reservation", "proposal", "`request`", "expert", "member"}) {
+        for (String table : new String[]{"review", "reservation", "proposal", "`request`", "expert", "member", "photo_style"}) {
             jdbc.execute("DROP TABLE IF EXISTS " + table);
         }
         new ResourceDatabasePopulator(new ClassPathResource(fixture)).execute(dataSource);
@@ -80,7 +78,9 @@ class ReviewApiIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.code").value("CREATED"))
                 .andExpect(jsonPath("$.result.reviewId").value(401))
-                .andExpect(jsonPath("$.result.reviewTags[0]").value("friendly"));
+                .andExpect(jsonPath("$.result.reviewTags[0]").value("friendly"))
+                .andExpect(jsonPath("$.result.reviewerNickname").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.result.serviceName").doesNotHaveJsonPath());
 
         jdbc.update("UPDATE reservation SET status = 'COMPLETED' WHERE reservation_id = 301");
         mvc.perform(post("/api/reservations/301/reviews").with(jwt().jwt(token -> token.subject("1")))
@@ -138,6 +138,50 @@ class ReviewApiIntegrationTest {
     }
 
     @Test
+    void listsRequesterNicknameAndFormatsShootingStyles() throws Exception {
+        jdbc.update("INSERT INTO photo_style VALUES (1, '인물', NULL)");
+        jdbc.update("INSERT INTO photo_style VALUES (2, '기념', 1)");
+        jdbc.update("INSERT INTO photo_style VALUES (3, '졸업', 2), (4, '가족사진', 2)");
+        jdbc.update("UPDATE `request` SET photo_style_id = 3 WHERE request_id = 101");
+        jdbc.update("UPDATE `request` SET photo_style_id = 4 WHERE request_id = 102");
+        var now = LocalDateTime.of(2026, 11, 26, 9, 0);
+        repository.insert(new ReviewRepository.NewReview(301, 5, null, null, now, now));
+        repository.insert(new ReviewRepository.NewReview(302, 5, null, null, now, now));
+
+        mvc.perform(get("/api/experts/10/reviews").with(jwt().jwt(token -> token.subject("1"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.totalElements").value(2))
+                .andExpect(jsonPath("$.result.content[0].reviewerNickname").value("Requester B"))
+                .andExpect(jsonPath("$.result.content[0].serviceName").value("가족사진 촬영"))
+                .andExpect(jsonPath("$.result.content[1].reviewerNickname").value("Requester A"))
+                .andExpect(jsonPath("$.result.content[1].serviceName").value("졸업사진 촬영"));
+    }
+
+    @Test
+    void keepsReviewsWithMissingNicknameOrInvalidShootingStyleAndLabelsEditing() throws Exception {
+        jdbc.update("INSERT INTO photo_style VALUES (1, '인물', NULL)");
+        jdbc.update("INSERT INTO photo_style VALUES (2, '기념', 1)");
+        jdbc.update("UPDATE `request` SET photo_style_id = 2 WHERE request_id = 101");
+        jdbc.update("UPDATE member SET nickname = NULL WHERE member_id = 2");
+        jdbc.update("UPDATE `request` SET service_type = 'EDITING' WHERE request_id = 103");
+        var now = LocalDateTime.of(2026, 11, 26, 9, 0);
+        repository.insert(new ReviewRepository.NewReview(301, 5, null, null, now, now));
+        repository.insert(new ReviewRepository.NewReview(302, 5, null, null, now, now));
+        repository.insert(new ReviewRepository.NewReview(303, 5, null, null, now, now));
+
+        mvc.perform(get("/api/experts/10/reviews").with(jwt().jwt(token -> token.subject("1"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.totalElements").value(2))
+                .andExpect(content().json("""
+                        {"result":{"content":[{"reviewerNickname":null,"serviceName":null},
+                                              {"reviewerNickname":"Requester A","serviceName":null}]}}
+                        """));
+        mvc.perform(get("/api/experts/20/reviews").with(jwt().jwt(token -> token.subject("1"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[0].serviceName").value("사진 보정"));
+    }
+
+    @Test
     void documentsStringArrayTagsAndUtcCreationTime() throws Exception {
         mvc.perform(get("/api/v3/api-docs").with(httpBasic("swagger-test", "swagger-test")))
                 .andExpect(status().isOk())
@@ -145,7 +189,11 @@ class ReviewApiIntegrationTest {
                         .value(containsInAnyOrder("array", "null")))
                 .andExpect(jsonPath("$.components.schemas.ReviewCreateRequest.properties.reviewTags.items.type").value("string"))
                 .andExpect(jsonPath("$.components.schemas.ReviewResponse.properties.createdAt.example")
-                        .value("2026-11-26T09:00:00Z"));
+                        .value("2026-11-26T09:00:00Z"))
+                .andExpect(jsonPath("$.components.schemas.ExpertReviewResponse.properties.reviewerNickname.type")
+                        .value(containsInAnyOrder("string", "null")))
+                .andExpect(jsonPath("$.components.schemas.ExpertReviewResponse.properties.serviceName.type")
+                        .value(containsInAnyOrder("string", "null")));
     }
 
     @Test
@@ -315,7 +363,7 @@ class ReviewApiIntegrationTest {
     }, nullValues = "OMITTED")
     void appliesReviewSortAcrossPages(String sort, int first, int second, int third, int fourth, int fifth)
             throws Exception {
-        jdbc.update("INSERT INTO `request` VALUES (105, 1), (106, 2), (107, 3)");
+        jdbc.update("INSERT INTO `request` (request_id, member_id) VALUES (105, 1), (106, 2), (107, 3)");
         jdbc.update("INSERT INTO proposal VALUES (205, 105, 10), (206, 106, 10), (207, 107, 10)");
         jdbc.update("INSERT INTO reservation VALUES (305, 205, 'COMPLETED'), (306, 206, 'COMPLETED'), (307, 207, 'COMPLETED')");
         jdbc.update("""

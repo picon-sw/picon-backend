@@ -1,5 +1,6 @@
 package cloud.picon.backend.domain.review.controller;
 
+import cloud.picon.backend.domain.review.dto.ExpertReviewResponse;
 import cloud.picon.backend.domain.review.dto.ReviewCreateRequest;
 import cloud.picon.backend.domain.review.dto.ReviewResponse;
 import cloud.picon.backend.global.apipayload.ApiResponse;
@@ -74,7 +75,7 @@ public interface ReviewControllerDocs {
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "500", description = "서버 오류",
                     content = @Content(mediaType = "application/json", examples = @ExampleObject(value = INTERNAL)))
     })
-    ResponseEntity<ApiResponse<PageResponse<ReviewResponse>>> findReviews(long expertId, int page, int size,
+    ResponseEntity<ApiResponse<PageResponse<ExpertReviewResponse>>> findReviews(long expertId, int page, int size,
             @Parameter(description = "latest는 최신순, ratingHigh는 별점 높은순, ratingLow는 별점 낮은순입니다. "
                     + "대소문자를 구분하며 생략 시 latest를 사용합니다.",
                     schema = @Schema(defaultValue = "latest", allowableValues = {"latest", "ratingHigh", "ratingLow"}))

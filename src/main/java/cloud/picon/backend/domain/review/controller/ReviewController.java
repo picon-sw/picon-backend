@@ -1,5 +1,6 @@
 package cloud.picon.backend.domain.review.controller;
 
+import cloud.picon.backend.domain.review.dto.ExpertReviewResponse;
 import cloud.picon.backend.domain.review.dto.ReviewCreateRequest;
 import cloud.picon.backend.domain.review.dto.ReviewResponse;
 import cloud.picon.backend.domain.review.dto.ReviewSort;
@@ -37,7 +38,7 @@ public class ReviewController implements ReviewControllerDocs {
 
     @Override
     @GetMapping("/experts/{expertId}/reviews")
-    public ResponseEntity<ApiResponse<PageResponse<ReviewResponse>>> findReviews(@PathVariable long expertId,
+    public ResponseEntity<ApiResponse<PageResponse<ExpertReviewResponse>>> findReviews(@PathVariable long expertId,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String sort, @LoginMemberId Long memberId) {
         if (expertId <= 0 || page < 0 || size < 1 || size > 100) {
