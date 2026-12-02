@@ -1,5 +1,7 @@
 package cloud.picon.backend.domain.favorite.service;
 
+import cloud.picon.backend.domain.expert.dto.ExpertPhotoStyleResponse;
+import cloud.picon.backend.domain.expert.repository.ExpertSearchRepository;
 import cloud.picon.backend.domain.expert.service.ExpertImageUrls;
 import cloud.picon.backend.domain.expert.service.ExpertProfileImageValidator;
 import cloud.picon.backend.domain.favorite.dto.MyFavoriteResponse;
@@ -13,6 +15,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 @Service
@@ -20,6 +23,7 @@ import java.util.Map;
 public class MyFavoriteService {
 
     private final MyFavoriteRepository repository;
+    private final ExpertSearchRepository expertSearchRepository;
     private final ExpertProfileImageValidator profileImageValidator;
     private final ExpertImageUrls imageUrls;
 
@@ -32,10 +36,14 @@ public class MyFavoriteService {
         for (var favorite : favorites.content()) {
             profileImageValidator.validate(favorite.expertId(), favorite.profileImageKey());
         }
+        var ids = favorites.content().stream().map(MyFavoriteRepository.FavoriteRow::expertId).toList();
+        Map<Long, List<ExpertPhotoStyleResponse>> photoStyles = ids.isEmpty()
+                ? Map.of() : expertSearchRepository.findMiddlePhotoStyles(ids);
         Map<String, String> urls = new HashMap<>();
         var content = favorites.content().stream().map(favorite -> new MyFavoriteResponse(
                 favorite.expertId(), favorite.nickname(), imageUrls.resolve(favorite.profileImageKey(), urls),
-                favorite.introduction(), favorite.startingPrice(), favorite.rating(), favorite.reviewCount(), true))
+                favorite.introduction(), favorite.startingPrice(), favorite.rating(), favorite.reviewCount(), true,
+                List.copyOf(photoStyles.getOrDefault(favorite.expertId(), List.of()))))
                 .toList();
         return PageResponse.of(content, page, size, favorites.totalElements());
     }
