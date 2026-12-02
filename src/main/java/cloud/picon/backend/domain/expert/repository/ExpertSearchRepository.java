@@ -38,7 +38,13 @@ public class ExpertSearchRepository {
                     AND (m.nickname LIKE :keyword ESCAPE '!' OR m.introduction LIKE :keyword ESCAPE '!'
                          OR EXISTS (SELECT 1 FROM expert_photo_style eps
                                     JOIN photo_style ps ON ps.photo_style_id = eps.photo_style_id
-                                    WHERE eps.member_id = e.member_id AND ps.name LIKE :keyword ESCAPE '!'))
+                                    WHERE eps.member_id = e.member_id AND ps.name LIKE :keyword ESCAPE '!')
+                         OR EXISTS (SELECT 1 FROM expert_photo_style eps
+                                    JOIN photo_style middle ON middle.photo_style_id = eps.photo_style_id
+                                    JOIN photo_style root ON root.photo_style_id = middle.upper_photo_style_id
+                                    JOIN photo_style leaf ON leaf.upper_photo_style_id = middle.photo_style_id
+                                    WHERE eps.member_id = e.member_id AND root.upper_photo_style_id IS NULL
+                                      AND leaf.name LIKE :keyword ESCAPE '!'))
                     """);
         }
         if (condition.specialty() != null || condition.minPrice() != null || condition.maxPrice() != null) {
