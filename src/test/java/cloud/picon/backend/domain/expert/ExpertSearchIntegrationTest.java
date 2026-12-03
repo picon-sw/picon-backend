@@ -212,6 +212,84 @@ class ExpertSearchIntegrationTest {
     }
 
     @Test
+    void keywordMatchesDirectStylesAndTheirRegisteredMiddleParentsWithoutDuplicates() {
+        insertKeywordStyleHierarchy();
+
+        var result = search(" 증명사진 ");
+        assertThat(result.content()).extracting(ExpertData::expertId).containsExactly(3L, 2L, 1L);
+        assertThat(result.totalElements()).isEqualTo(3);
+        assertThat(result.content().get(1).photoStyles()).isEmpty();
+        assertThat(result.content().get(2).photoStyles())
+                .containsExactly(new ExpertPhotoStyleResponse(201L, "프로필·증명"));
+        assertThat(search("졸업사진").content()).extracting(ExpertData::expertId).containsExactly(4L);
+        assertThat(search("잘못된 깊이").content()).isEmpty();
+        assertThat(search("프로필 !%_").content()).extracting(ExpertData::expertId).containsExactly(3L, 1L);
+        assertThat(search("프로필 !%x").content()).isEmpty();
+    }
+
+    @Test
+    void hierarchyKeywordCombinesWithExistingFiltersAndKeepsStyleIdExact() throws Exception {
+        insertKeywordStyleHierarchy();
+
+        mvc.perform(get("/api/experts").header("Authorization", authorization)
+                        .param("keyword", "증명사진").param("specialty", "SHOOTING")
+                        .param("regionCode", "1111000000").param("minPrice", "70000").param("maxPrice", "90000")
+                        .param("minCareerYears", "3").param("maxCareerYears", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(1)))
+                .andExpect(jsonPath("$.result.totalElements").value(1));
+
+        var exact = queryService.search(condition("증명사진", null, 204L, null,
+                null, null, null, ExpertSort.RATING, 0, 10), 99);
+        assertThat(exact.content()).extracting(ExpertData::expertId).containsExactly(2L);
+        assertThat(exact.totalElements()).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"rating", "latest"})
+    void hierarchyKeywordKeepsStableOrderAndCountAcrossPages(String sort) throws Exception {
+        insertKeywordStyleHierarchy();
+        jdbc.update("UPDATE expert SET review_count = 30, created_at = '2026-01-02 00:00:00' WHERE member_id = 1");
+
+        for (int page = 0; page < 3; page++) {
+            var response = mvc.perform(get("/api/experts").header("Authorization", authorization)
+                            .param("keyword", "증명사진").param("sort", sort)
+                            .param("page", String.valueOf(page)).param("size", "2"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.totalElements").value(3))
+                    .andExpect(jsonPath("$.result.totalPages").value(2))
+                    .andExpect(jsonPath("$.result.last").value(page > 0));
+            switch (page) {
+                case 0 -> response.andExpect(jsonPath("$.result.content[*].expertId", contains(3, 2)));
+                case 1 -> response.andExpect(jsonPath("$.result.content[*].expertId", contains(1)));
+                default -> response.andExpect(jsonPath("$.result.content").isEmpty());
+            }
+        }
+    }
+
+    private void insertKeywordStyleHierarchy() {
+        jdbc.update("UPDATE photo_style SET name = '기존 졸업 스타일' WHERE photo_style_id = 10");
+        jdbc.update("INSERT INTO photo_style (photo_style_id, name) VALUES (200, '인물')");
+        jdbc.update("""
+                INSERT INTO photo_style (photo_style_id, name, upper_photo_style_id)
+                VALUES (201, '프로필·증명', 200), (202, '단체', 200), (203, '기념', 200)
+                """);
+        jdbc.update("""
+                INSERT INTO photo_style (photo_style_id, name, upper_photo_style_id)
+                VALUES (204, '증명사진', 201), (205, '여권용 증명사진', 201), (206, '졸업사진', 203),
+                       (207, '프로필 !%_', 201)
+                """);
+        jdbc.update("INSERT INTO photo_style (photo_style_id, name, upper_photo_style_id) VALUES (208, '잘못된 깊이', 204)");
+        jdbc.update("""
+                INSERT INTO expert_photo_style (member_id, photo_style_id, created_at)
+                VALUES (1, 201, CURRENT_TIMESTAMP), (2, 204, CURRENT_TIMESTAMP),
+                       (3, 201, CURRENT_TIMESTAMP), (3, 205, CURRENT_TIMESTAMP),
+                       (4, 202, CURRENT_TIMESTAMP), (4, 203, CURRENT_TIMESTAMP)
+                """);
+        jdbc.update("UPDATE member SET nickname = ?, introduction = ? WHERE member_id = 3", "증명사진 작가", "증명사진 전문");
+    }
+
+    @Test
     void priceAndSpecialtyMustMatchTheSameRow() {
         var shooting = queryService.search(condition(null, Specialty.SHOOTING, null, null, null, 40000, null, ExpertSort.RATING, 0, 10), 99);
         assertThat(shooting.content()).extracting(ExpertData::expertId).containsExactly(4L);
@@ -545,7 +623,9 @@ class ExpertSearchIntegrationTest {
         String operation = "$.paths['/api/experts'].get";
         var response = mvc.perform(get("/api/v3/api-docs").with(httpBasic("swagger-test", "swagger-test")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath(operation + ".parameters[?(@.name == 'memberId')]").isEmpty());
+                .andExpect(jsonPath(operation + ".parameters[?(@.name == 'memberId')]").isEmpty())
+                .andExpect(jsonPath(operation + ".description", org.hamcrest.Matchers.containsString(
+                        "소분류 스타일명이 일치하면 해당 소분류의 부모 중분류를 직접 등록한 전문가도 검색 후보에 포함합니다.")));
         String maxCareerYears = operation + ".parameters[?(@.name == 'maxCareerYears')]";
         response.andExpect(jsonPath(maxCareerYears + ".in", contains("query")))
                 .andExpect(jsonPath(maxCareerYears + ".required", contains(false)))
