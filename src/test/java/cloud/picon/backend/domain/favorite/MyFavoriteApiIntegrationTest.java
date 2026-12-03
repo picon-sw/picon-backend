@@ -1,5 +1,6 @@
 package cloud.picon.backend.domain.favorite;
 
+import cloud.picon.backend.domain.expert.repository.ExpertSearchRepository;
 import cloud.picon.backend.global.jwt.JwtProvider;
 import cloud.picon.backend.global.s3.S3ImageUrlProvider;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,6 +13,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
@@ -21,6 +23,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -47,12 +50,16 @@ class MyFavoriteApiIntegrationTest {
     @Autowired JwtProvider tokens;
     @Autowired JsonMapper mapper;
     @MockitoBean S3ImageUrlProvider imageUrlProvider;
+    @MockitoSpyBean ExpertSearchRepository expertSearchRepository;
 
     @BeforeEach
     void setUp() {
-        for (String table : List.of("favorite", "expert_specialty", "expert", "member")) {
+        for (String table : List.of("favorite", "expert_photo_style", "expert_specialty", "expert", "member")) {
             jdbc.update("DELETE FROM " + table);
         }
+        jdbc.update("DELETE FROM photo_style WHERE photo_style_id = 121");
+        jdbc.update("DELETE FROM photo_style WHERE photo_style_id IN (110, 120)");
+        jdbc.update("DELETE FROM photo_style WHERE photo_style_id = 100");
         seedMember(MEMBER, "Viewer");
         seedMember(OTHER, "Other viewer");
     }
@@ -98,6 +105,46 @@ class MyFavoriteApiIntegrationTest {
     }
 
     @Test
+    void returnsOnlyDirectMiddleStylesInIdOrderWithOneLookupForTheCurrentPage() throws Exception {
+        for (long id = 10; id <= 14; id++) {
+            seedExpert(id, "Studio " + id);
+            favorite(MEMBER, id, TIME.minusDays(id));
+        }
+        jdbc.update("INSERT INTO photo_style (photo_style_id, name) VALUES (100, 'People')");
+        jdbc.update("""
+                INSERT INTO photo_style (photo_style_id, name, upper_photo_style_id)
+                VALUES (120, 'Portrait', 100), (110, 'Graduation', 100)
+                """);
+        jdbc.update("""
+                INSERT INTO photo_style (photo_style_id, name, upper_photo_style_id)
+                VALUES (121, 'Passport', 120)
+                """);
+        jdbc.update("""
+                INSERT INTO expert_photo_style (member_id, photo_style_id, created_at)
+                VALUES (10, 120, CURRENT_TIMESTAMP), (10, 110, CURRENT_TIMESTAMP),
+                       (10, 100, CURRENT_TIMESTAMP), (10, 121, CURRENT_TIMESTAMP),
+                       (11, 120, CURRENT_TIMESTAMP), (12, 100, CURRENT_TIMESTAMP),
+                       (12, 121, CURRENT_TIMESTAMP), (14, 110, CURRENT_TIMESTAMP)
+                """);
+
+        mvc.perform(get(PATH).param("size", "4").header("Authorization", bearer(MEMBER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(10, 11, 12, 13)))
+                .andExpect(jsonPath("$.result.content[0].photoStyles[*].photoStyleId", contains(110, 120)))
+                .andExpect(jsonPath("$.result.content[0].photoStyles[*].name", contains("Graduation", "Portrait")))
+                .andExpect(jsonPath("$.result.content[1].photoStyles[*].photoStyleId", contains(120)))
+                .andExpect(jsonPath("$.result.content[2].photoStyles").isArray())
+                .andExpect(jsonPath("$.result.content[2].photoStyles").isEmpty())
+                .andExpect(jsonPath("$.result.content[3].photoStyles").isArray())
+                .andExpect(jsonPath("$.result.content[3].photoStyles").isEmpty())
+                .andExpect(jsonPath("$.result.totalElements").value(5))
+                .andExpect(jsonPath("$.result.totalPages").value(2))
+                .andExpect(jsonPath("$.result.last").value(false));
+        verify(expertSearchRepository).findMiddlePhotoStyles(List.of(10L, 11L, 12L, 13L));
+        verifyNoMoreInteractions(expertSearchRepository);
+    }
+
+    @Test
     void ordersByFavoriteCreationThenIdAndHandlesLastAndOutOfRangePages() throws Exception {
         for (int id = 10; id <= 12; id++) {
             seedExpert(id, "Studio " + id);
@@ -136,6 +183,7 @@ class MyFavoriteApiIntegrationTest {
                 .andExpect(jsonPath("$.result.totalElements").value(0))
                 .andExpect(jsonPath("$.result.totalPages").value(0))
                 .andExpect(jsonPath("$.result.last").value(true));
+        verifyNoInteractions(expertSearchRepository);
     }
 
     @Test
@@ -264,6 +312,12 @@ class MyFavoriteApiIntegrationTest {
         assertThat(totalPages.path("type").asText()).isEqualTo("integer");
         assertThat(totalPages.path("format").asText()).isEqualTo("int64");
         JsonNode itemFields = resolveSchema(document, pageFields.path("content").path("items")).path("properties");
+        JsonNode photoStyles = itemFields.path("photoStyles");
+        assertThat(photoStyles.path("type").asText()).isEqualTo("array");
+        JsonNode styleFields = resolveSchema(document, photoStyles.path("items")).path("properties");
+        assertThat(styleFields.propertyNames()).containsExactlyInAnyOrder("photoStyleId", "name");
+        assertThat(styleFields.path("photoStyleId").path("type").asText()).isEqualTo("integer");
+        assertThat(styleFields.path("name").path("type").asText()).isEqualTo("string");
         for (String field : List.of("profileImage", "introduction", "startingPrice")) {
             JsonNode schema = itemFields.path(field);
             boolean allowsNull = schema.path("nullable").asBoolean(false)
