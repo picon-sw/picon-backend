@@ -22,8 +22,8 @@ public class PortfolioImageService {
     private final ExpertImageUrls imageUrls;
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public PortfolioImagePageResponse getPortfolioImages(Specialty specialty, int page, int size) {
-        var images = portfolioImageQueryService.getPortfolioImages(specialty, page, size);
+    public PortfolioImagePageResponse getPortfolioImages(Specialty specialty, Long photoStyleId, int page, int size) {
+        var images = portfolioImageQueryService.getPortfolioImages(specialty, photoStyleId, page, size);
         for (var image : images) {
             profileImageValidator.validate(image.expertId(), image.profileImageKey());
         }

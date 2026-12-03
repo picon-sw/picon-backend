@@ -16,6 +16,11 @@ public interface ExpertImageRepository extends JpaRepository<ExpertImage, Long> 
               AND EXISTS (SELECT 1 FROM expert e WHERE e.member_id = i.member_id)
               AND i.specialty IN ('SHOOTING', 'EDITING')
               AND (:specialty IS NULL OR i.specialty = :specialty)
+              AND (:photoStyleId IS NULL OR EXISTS (
+                  SELECT 1 FROM expert_photo_style eps
+                  WHERE eps.member_id = i.member_id
+                    AND eps.photo_style_id IN (:photoStyleId, :matchingStyleId)
+              ))
             """;
     String COUNT_QUERY = "SELECT COUNT(*) " + FROM_AND_FILTER;
 
@@ -27,10 +32,15 @@ public interface ExpertImageRepository extends JpaRepository<ExpertImage, Long> 
             """ + FROM_AND_FILTER + """
             ORDER BY i.created_at DESC, i.expert_image_id DESC
             """, countQuery = COUNT_QUERY, nativeQuery = true)
-    Page<PortfolioImageView> findPortfolioImages(@Param("specialty") String specialty, Pageable pageable);
+    Page<PortfolioImageView> findPortfolioImages(@Param("specialty") String specialty,
+                                                 @Param("photoStyleId") Long photoStyleId,
+                                                 @Param("matchingStyleId") Long matchingStyleId,
+                                                 Pageable pageable);
 
     @Query(value = COUNT_QUERY, nativeQuery = true)
-    long countPortfolioImages(@Param("specialty") String specialty);
+    long countPortfolioImages(@Param("specialty") String specialty,
+                              @Param("photoStyleId") Long photoStyleId,
+                              @Param("matchingStyleId") Long matchingStyleId);
 
     String EXPERT_IMAGES_FROM_AND_FILTER = """
             FROM expert_image i
