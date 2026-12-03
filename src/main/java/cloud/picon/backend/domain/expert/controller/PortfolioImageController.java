@@ -22,13 +22,20 @@ public class PortfolioImageController implements PortfolioImageControllerDocs {
     @GetMapping
     public ResponseEntity<ApiResponse<PortfolioImagePageResponse>> getPortfolioImages(
             @RequestParam(required = false) Specialty specialty,
+            @RequestParam(name = "photoStyleId", required = false) Long photoStyleId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam MultiValueMap<String, String> parameters) {
         if (parameters.containsKey("tag") || page < 0 || size < 1 || size > 100) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
+        var styleValues = parameters.get("photoStyleId");
+        if (parameters.containsKey("photoStyleId[]")
+                || (styleValues != null && (styleValues.size() != 1 || photoStyleId == null
+                || photoStyleId <= 0 || !styleValues.getFirst().matches("[0-9]+")))) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
         return ResponseEntity.ok(ApiResponse.onSuccess(
-                portfolioImageService.getPortfolioImages(specialty, page, size)));
+                portfolioImageService.getPortfolioImages(specialty, photoStyleId, page, size)));
     }
 }

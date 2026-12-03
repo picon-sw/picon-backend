@@ -83,6 +83,9 @@ class PortfolioImageIntegrationTest {
     @AfterEach
     void cleanUp() {
         jdbc.update("DELETE FROM expert_image");
+        jdbc.update("DELETE FROM expert_photo_style");
+        jdbc.update("UPDATE photo_style SET upper_photo_style_id = NULL");
+        jdbc.update("DELETE FROM photo_style");
         jdbc.update("DELETE FROM expert");
         jdbc.update("DELETE FROM member");
     }
@@ -172,6 +175,137 @@ class PortfolioImageIntegrationTest {
     private void insertImage(long id, long memberId, String specialty, String createdAt) {
         jdbc.update("INSERT INTO expert_image(expert_image_id, member_id, image_key, specialty, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
                 id, memberId, "portfolio/" + id + ".jpg", specialty, createdAt, createdAt);
+    }
+
+    private void insertStyle(long id, Long parentId) {
+        jdbc.update("INSERT INTO photo_style(photo_style_id, name, upper_photo_style_id) VALUES (?, ?, ?)",
+                id, "style-" + id, parentId);
+    }
+
+    private void registerStyle(long expertId, long styleId) {
+        jdbc.update("INSERT INTO expert_photo_style(member_id, photo_style_id, created_at) VALUES (?, ?, CURRENT_TIMESTAMP)",
+                expertId, styleId);
+    }
+
+    private void setUpStyleMatches() {
+        insertStyle(201, null);
+        insertStyle(202, 201L);
+        insertStyle(203, 202L);
+        insertStyle(204, 201L);
+        insertStyle(205, 204L);
+        insertStyle(206, 202L);
+        registerStyle(1, 203);
+        registerStyle(1, 202);
+        registerStyle(3, 203);
+        registerStyle(4, 202);
+        // Leaf only, parent only, sibling middle only, other leaf only, root only.
+        long[] styles = {203, 202, 204, 205, 201};
+        for (int i = 0; i < styles.length; i++) {
+            int expertId = 6 + i;
+            jdbc.update("INSERT INTO member(member_id, nickname, created_at, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                    expertId, "expert" + expertId);
+            jdbc.update("INSERT INTO expert(member_id, created_at, updated_at) VALUES (?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                    expertId);
+            registerStyle(expertId, styles[i]);
+            insertImage(108 + i, expertId, "SHOOTING", "2026-01-02 10:00:00");
+        }
+    }
+
+    @Test
+    void leafMatchesDirectAndParentRegistrationsWithStablePagesAndNoDuplicates() throws Exception {
+        setUpStyleMatches();
+        for (int page = 0; page < 2; page++) {
+            var expectedIds = page == 0 ? contains(109, 108) : contains(103, 101);
+            mvc.perform(get("/api/portfolio-images?photoStyleId=203&specialty=SHOOTING&size=2&page=" + page)
+                            .header("Authorization", authorization))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.content[*].imageId", expectedIds))
+                    .andExpect(jsonPath("$.result.totalElements").value(4))
+                    .andExpect(jsonPath("$.result.totalPages").value(2))
+                    .andExpect(jsonPath("$.result.last").value(page == 1));
+        }
+        mvc.perform(get("/api/portfolio-images?photoStyleId=203&specialty=EDITING")
+                        .header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].imageId", contains(102)))
+                .andExpect(jsonPath("$.result.totalElements").value(1));
+    }
+
+    @Test
+    void middleMatchesDirectRegistrationsAndReusesProfileSignature() throws Exception {
+        setUpStyleMatches();
+        setProfile(1, "profiles/first.jpg");
+        mvc.perform(get("/api/portfolio-images?photoStyleId=202").header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].imageId", contains(109, 103, 102, 101)))
+                .andExpect(jsonPath("$.result.content[1].expertProfileImageUrl")
+                        .value("https://signed.example/profiles/first.jpg"))
+                .andExpect(jsonPath("$.result.content[1].imageUrl").value("https://signed.example/portfolio/103.jpg"))
+                .andExpect(jsonPath("$.result.totalElements").value(4));
+        verify(imageUrlProvider).getImageUrl("profiles/first.jpg");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"204,0,0", "203,100,1", "203,2147483647,1"})
+    void emptyFilteredPageCountsOnlyMatchingImagesAndDoesNotSign(long style, int page, int total) throws Exception {
+        setUpStyleMatches();
+        mvc.perform(get("/api/portfolio-images?specialty=EDITING&photoStyleId=" + style + "&page=" + page)
+                        .header("Authorization", authorization))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content").isEmpty())
+                .andExpect(jsonPath("$.result.totalElements").value(total))
+                .andExpect(jsonPath("$.result.last").value(true));
+        verifyNoInteractions(imageUrlProvider);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"201", "207", "999", "-1", "0", "portrait", "", " ", "2 02", "0xCA",
+            "9223372036854775808"})
+    void rejectsInvalidStyleIds(String value) throws Exception {
+        setUpStyleMatches();
+        insertStyle(207, 203L);
+        mvc.perform(get("/api/portfolio-images").param("photoStyleId", value).header("Authorization", authorization))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        verifyNoInteractions(imageUrlProvider);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"202", "203"})
+    void rejectsRepeatedStyleEvenWhenBothValuesAreValid(String secondStyle) throws Exception {
+        setUpStyleMatches();
+        mvc.perform(get("/api/portfolio-images").queryParam("photoStyleId", "202", secondStyle)
+                        .header("Authorization", authorization))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        verifyNoInteractions(imageUrlProvider);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"photoStyleId[]=202", "photoStyleId[]=202&photoStyleId[]=203",
+            "photoStyleId=202&photoStyleId[]=203", "photoStyleId[]="})
+    void rejectsArrayStyleParameter(String query) throws Exception {
+        setUpStyleMatches();
+        mvc.perform(get("/api/portfolio-images?" + query).header("Authorization", authorization))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        verifyNoInteractions(imageUrlProvider);
+    }
+
+    @Test
+    void openApiDocumentsOptionalInt64StyleFilter() throws Exception {
+        var response = mvc.perform(get("/api/v3/api-docs").with(httpBasic("swagger-test", "swagger-test")))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        JsonNode operation = new JsonMapper().readTree(response.getContentAsByteArray())
+                .at("/paths/~1api~1portfolio-images/get");
+        var style = operation.path("parameters").valueStream()
+                .filter(parameter -> parameter.path("name").asText().equals("photoStyleId"))
+                .findFirst().orElseThrow();
+        assertThat(style.path("in").asText()).isEqualTo("query");
+        assertThat(style.path("required").asBoolean()).isFalse();
+        assertThat(style.at("/schema/type").asText()).isEqualTo("integer");
+        assertThat(style.at("/schema/format").asText()).isEqualTo("int64");
+        assertThat(operation.path("description").asText()).contains("전문가가 등록한", "부모 중분류", "대분류", "#추천");
     }
 
     @Test
@@ -324,8 +458,9 @@ class PortfolioImageIntegrationTest {
 
     @Test
     void signingFailureReturnsExistingInternalError() throws Exception {
+        setUpStyleMatches();
         when(imageUrlProvider.getImageUrl(anyString())).thenThrow(new IllegalStateException("signing failed"));
-        mvc.perform(get("/api/portfolio-images").header("Authorization", authorization))
+        mvc.perform(get("/api/portfolio-images?photoStyleId=203").header("Authorization", authorization))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"));
     }
