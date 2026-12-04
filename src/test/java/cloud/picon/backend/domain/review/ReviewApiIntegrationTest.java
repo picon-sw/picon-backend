@@ -27,6 +27,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.Mockito.doThrow;
@@ -155,6 +156,22 @@ class ReviewApiIntegrationTest {
                 .andExpect(jsonPath("$.result.content[0].serviceName").value("가족사진 촬영"))
                 .andExpect(jsonPath("$.result.content[1].reviewerNickname").value("Requester A"))
                 .andExpect(jsonPath("$.result.content[1].serviceName").value("졸업사진 촬영"));
+    }
+
+    @Test
+    void keepsShootingSuffixAndAddsItToAnUnqualifiedStyle() throws Exception {
+        jdbc.update("INSERT INTO photo_style VALUES (1, '인물', NULL)");
+        jdbc.update("INSERT INTO photo_style VALUES (2, '기념', 1)");
+        jdbc.update("INSERT INTO photo_style VALUES (3, '기념촬영', 2), (4, '웨딩', 2)");
+        jdbc.update("UPDATE `request` SET photo_style_id = 3 WHERE request_id = 101");
+        jdbc.update("UPDATE `request` SET photo_style_id = 4 WHERE request_id = 102");
+        var now = LocalDateTime.of(2026, 11, 26, 9, 0);
+        repository.insert(new ReviewRepository.NewReview(301, 5, null, null, now, now));
+        repository.insert(new ReviewRepository.NewReview(302, 5, null, null, now, now));
+
+        mvc.perform(get("/api/experts/10/reviews").with(jwt().jwt(token -> token.subject("1"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].serviceName").value(contains("웨딩사진 촬영", "기념촬영")));
     }
 
     @Test

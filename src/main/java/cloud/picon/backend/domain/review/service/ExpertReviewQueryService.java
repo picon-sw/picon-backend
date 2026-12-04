@@ -44,6 +44,9 @@ public class ExpertReviewQueryService {
                 if (photoStyleName == null || photoStyleName.isBlank()) {
                     yield null;
                 }
+                if (photoStyleName.endsWith("촬영")) {
+                    yield photoStyleName;
+                }
                 yield photoStyleName + (photoStyleName.endsWith("사진") ? " 촬영" : "사진 촬영");
             }
             case null, default -> null;
