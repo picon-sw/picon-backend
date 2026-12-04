@@ -32,15 +32,20 @@ public class ReviewRepository {
                             String content, LocalDateTime createdAt, LocalDateTime updatedAt) {
     }
 
-    public record ReviewRow(long reviewId, int rating, String tagsJson, String content, LocalDateTime createdAt) {
+    public record ReviewRow(long reviewId, int rating, String tagsJson, String content, LocalDateTime createdAt,
+                            String reviewerNickname, String serviceType, String photoStyleName) {
     }
 
-    private static final String EXPERT_REVIEWS = """
+    private static final String REVIEW_JOINS = """
             FROM review v
             JOIN reservation r ON r.reservation_id = v.reservation_id
             JOIN proposal p ON p.proposal_id = r.proposal_id
+            """;
+
+    private static final String EXPERT_FILTER = """
             WHERE p.member_id = :expertId
             """;
+    private static final String EXPERT_REVIEWS = REVIEW_JOINS + EXPERT_FILTER;
 
     public boolean lockReservation(long reservationId) {
         return !jdbc.queryForList("""
@@ -112,14 +117,24 @@ public class ReviewRepository {
             case RATING_LOW -> "v.rating ASC, ";
         };
         return jdbc.query("""
-                SELECT v.review_id, v.rating, v.review_tags, v.review_content, v.created_at
-                """ + EXPERT_REVIEWS + ("""
+                SELECT v.review_id, v.rating, v.review_tags, v.review_content, v.created_at,
+                       author.nickname AS reviewer_nickname, q.service_type,
+                       CASE WHEN root.photo_style_id IS NOT NULL THEN leaf.name END AS photo_style_name
+                """ + REVIEW_JOINS + """
+                LEFT JOIN `request` q ON q.request_id = p.request_id
+                LEFT JOIN member author ON author.member_id = q.member_id
+                LEFT JOIN photo_style leaf ON leaf.photo_style_id = q.photo_style_id
+                LEFT JOIN photo_style middle ON middle.photo_style_id = leaf.upper_photo_style_id
+                LEFT JOIN photo_style root ON root.photo_style_id = middle.upper_photo_style_id
+                    AND root.upper_photo_style_id IS NULL
+                """ + EXPERT_FILTER + ("""
                 ORDER BY %sv.created_at DESC, v.review_id DESC
                 LIMIT :size OFFSET :offset
                 """).formatted(ratingOrder), Map.of("expertId", expertId, "size", size, "offset", offset),
                 (rs, rowNum) -> new ReviewRow(rs.getLong("review_id"), rs.getInt("rating"),
                         rs.getString("review_tags"), rs.getString("review_content"),
-                        rs.getObject("created_at", LocalDateTime.class)));
+                        rs.getObject("created_at", LocalDateTime.class), rs.getString("reviewer_nickname"),
+                        rs.getString("service_type"), rs.getString("photo_style_name")));
     }
 
     public long countByExpertId(long expertId) {
