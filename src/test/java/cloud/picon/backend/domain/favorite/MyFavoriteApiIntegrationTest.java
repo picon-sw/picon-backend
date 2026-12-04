@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -284,16 +285,111 @@ class MyFavoriteApiIntegrationTest {
     }
 
     @Test
+    void filtersRegisteredFieldsButKeepsAllTabCountsAndExistingCardPrices() throws Exception {
+        seedExpert(10, "Shooting");
+        seedExpert(11, "Editing");
+        seedExpert(12, "Both");
+        seedExpert(13, "Unregistered");
+        seedExpert(14, null);
+        seedExpert(15, "Other member only");
+        price(10, "SHOOTING", -1);
+        price(11, "EDITING", 30000);
+        price(12, "SHOOTING", 50000);
+        price(12, "EDITING", 20000);
+        price(14, "SHOOTING", 10000);
+        price(15, "EDITING", 10000);
+        favorite(MEMBER, 10, TIME);
+        favorite(MEMBER, 11, TIME.plusDays(1));
+        favorite(MEMBER, 12, TIME);
+        favorite(MEMBER, 13, TIME.minusDays(1));
+        favorite(MEMBER, 14, TIME.plusDays(2));
+        favorite(OTHER, 15, TIME.plusDays(3));
+
+        mvc.perform(get(PATH).header("Authorization", bearer(MEMBER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(11, 12, 10, 13)))
+                .andExpect(jsonPath("$.result.totalElements").value(4))
+                .andExpect(jsonPath("$.result.tabCounts.all").value(4))
+                .andExpect(jsonPath("$.result.tabCounts.shooting").value(2))
+                .andExpect(jsonPath("$.result.tabCounts.editing").value(2));
+
+        mvc.perform(get(PATH).param("specialty", "EDITING").header("Authorization", bearer(MEMBER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(11, 12)))
+                .andExpect(jsonPath("$.result.totalElements").value(2))
+                .andExpect(jsonPath("$.result.tabCounts.all").value(4))
+                .andExpect(jsonPath("$.result.tabCounts.shooting").value(2))
+                .andExpect(jsonPath("$.result.tabCounts.editing").value(2));
+
+        for (int page = 0; page <= 2; page++) {
+            var response = mvc.perform(get(PATH).param("specialty", "SHOOTING").param("size", "1")
+                            .param("page", String.valueOf(page)).header("Authorization", bearer(MEMBER)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.totalElements").value(2))
+                    .andExpect(jsonPath("$.result.totalPages").value(2))
+                    .andExpect(jsonPath("$.result.last").value(page > 0))
+                    .andExpect(jsonPath("$.result.tabCounts.all").value(4))
+                    .andExpect(jsonPath("$.result.tabCounts.shooting").value(2))
+                    .andExpect(jsonPath("$.result.tabCounts.editing").value(2));
+            if (page == 2) {
+                response.andExpect(jsonPath("$.result.content").isEmpty());
+            } else {
+                response.andExpect(jsonPath("$.result.content[*].expertId", contains(page == 0 ? 12 : 10)))
+                        .andExpect(jsonPath("$.result.content[0].startingPrice").value(page == 0 ? 20000 : null))
+                        .andExpect(jsonPath("$.result.content[0].photoStyles").isEmpty());
+            }
+        }
+    }
+
+    @Test
+    void emptySelectedTabStillReportsCountsForOtherTabs() throws Exception {
+        seedExpert(10, "Shooting only");
+        price(10, "SHOOTING", 20000);
+        favorite(MEMBER, 10, TIME);
+
+        mvc.perform(get(PATH).param("specialty", "EDITING").header("Authorization", bearer(MEMBER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content").isEmpty())
+                .andExpect(jsonPath("$.result.totalElements").value(0))
+                .andExpect(jsonPath("$.result.totalPages").value(0))
+                .andExpect(jsonPath("$.result.last").value(true))
+                .andExpect(jsonPath("$.result.tabCounts.all").value(1))
+                .andExpect(jsonPath("$.result.tabCounts.shooting").value(1))
+                .andExpect(jsonPath("$.result.tabCounts.editing").value(0));
+        verifyNoInteractions(imageUrlProvider, expertSearchRepository);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ALL", "shooting", "SHOOTING_EDITING", "unknown"})
+    void rejectsUnsupportedSpecialty(String specialty) throws Exception {
+        mvc.perform(get(PATH).param("specialty", specialty).header("Authorization", bearer(MEMBER)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
+    void emptyFavoritesReturnZeroCounts() throws Exception {
+        mvc.perform(get(PATH).header("Authorization", bearer(MEMBER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.tabCounts.all").value(0))
+                .andExpect(jsonPath("$.result.tabCounts.shooting").value(0))
+                .andExpect(jsonPath("$.result.tabCounts.editing").value(0));
+    }
+
+    @Test
     void documentsPaginationAndCommonResponses() throws Exception {
         String operation = "$.paths['/api/members/me/favorites'].get";
         var response = mvc.perform(get("/api/v3/api-docs").with(httpBasic("swagger-test", "swagger-test")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath(operation + ".security[0].bearerAuth").isArray())
-                .andExpect(jsonPath(operation + ".parameters.length()").value(2))
+                .andExpect(jsonPath(operation + ".parameters.length()").value(3))
                 .andExpect(jsonPath(operation + ".parameters[0].name").value("page"))
                 .andExpect(jsonPath(operation + ".parameters[0].schema.default").value(0))
                 .andExpect(jsonPath(operation + ".parameters[1].name").value("size"))
                 .andExpect(jsonPath(operation + ".parameters[1].schema.default").value(10))
+                .andExpect(jsonPath(operation + ".parameters[2].name").value("specialty"))
+                .andExpect(jsonPath(operation + ".parameters[2].required").value(false))
+                .andExpect(jsonPath(operation + ".parameters[2].schema.enum", contains("SHOOTING", "EDITING")))
                 .andExpect(jsonPath(operation + ".requestBody").doesNotExist())
                 .andExpect(jsonPath(operation + ".responses['200'].content").exists())
                 .andExpect(jsonPath(operation + ".responses['400'].content['application/json'].example.code")
@@ -311,6 +407,12 @@ class MyFavoriteApiIntegrationTest {
         JsonNode totalPages = pageFields.path("totalPages");
         assertThat(totalPages.path("type").asText()).isEqualTo("integer");
         assertThat(totalPages.path("format").asText()).isEqualTo("int64");
+        JsonNode tabCountFields = resolveSchema(document, pageFields.path("tabCounts")).path("properties");
+        assertThat(tabCountFields.propertyNames()).containsExactlyInAnyOrder("all", "shooting", "editing");
+        for (String field : List.of("all", "shooting", "editing")) {
+            assertThat(tabCountFields.path(field).path("type").asText()).isEqualTo("integer");
+            assertThat(tabCountFields.path(field).path("format").asText()).isEqualTo("int64");
+        }
         JsonNode itemFields = resolveSchema(document, pageFields.path("content").path("items")).path("properties");
         JsonNode photoStyles = itemFields.path("photoStyles");
         assertThat(photoStyles.path("type").asText()).isEqualTo("array");

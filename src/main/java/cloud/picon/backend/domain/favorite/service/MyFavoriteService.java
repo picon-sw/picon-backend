@@ -1,10 +1,12 @@
 package cloud.picon.backend.domain.favorite.service;
 
 import cloud.picon.backend.domain.expert.dto.ExpertPhotoStyleResponse;
+import cloud.picon.backend.domain.expert.entity.Specialty;
 import cloud.picon.backend.domain.expert.repository.ExpertSearchRepository;
 import cloud.picon.backend.domain.expert.service.ExpertImageUrls;
 import cloud.picon.backend.domain.expert.service.ExpertProfileImageValidator;
 import cloud.picon.backend.domain.favorite.dto.MyFavoriteResponse;
+import cloud.picon.backend.domain.favorite.dto.MyFavoritePageResponse;
 import cloud.picon.backend.domain.favorite.repository.MyFavoriteRepository;
 import cloud.picon.backend.global.apipayload.PageResponse;
 import cloud.picon.backend.global.apipayload.code.ErrorCode;
@@ -28,11 +30,12 @@ public class MyFavoriteService {
     private final ExpertImageUrls imageUrls;
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public PageResponse<MyFavoriteResponse> find(long memberId, int page, int size) {
+    public MyFavoritePageResponse find(long memberId, int page, int size, Specialty specialty) {
         if (page < 0 || size < 1 || size > 100) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
-        var favorites = repository.findPage(memberId, page, size);
+        var result = repository.findPage(memberId, page, size, specialty);
+        var favorites = result.page();
         for (var favorite : favorites.content()) {
             profileImageValidator.validate(favorite.expertId(), favorite.profileImageKey());
         }
@@ -45,6 +48,7 @@ public class MyFavoriteService {
                 favorite.introduction(), favorite.startingPrice(), favorite.rating(), favorite.reviewCount(), true,
                 List.copyOf(photoStyles.getOrDefault(favorite.expertId(), List.of()))))
                 .toList();
-        return PageResponse.of(content, page, size, favorites.totalElements());
+        return MyFavoritePageResponse.from(PageResponse.of(content, page, size, favorites.totalElements()),
+                result.tabCounts());
     }
 }

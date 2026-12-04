@@ -1,9 +1,9 @@
 package cloud.picon.backend.domain.favorite.controller;
 
-import cloud.picon.backend.domain.favorite.dto.MyFavoriteResponse;
+import cloud.picon.backend.domain.expert.entity.Specialty;
+import cloud.picon.backend.domain.favorite.dto.MyFavoritePageResponse;
 import cloud.picon.backend.domain.favorite.service.MyFavoriteService;
 import cloud.picon.backend.global.apipayload.ApiResponse;
-import cloud.picon.backend.global.apipayload.PageResponse;
 import cloud.picon.backend.global.jwt.LoginMemberId;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -21,10 +21,11 @@ public class MyFavoriteController implements MyFavoriteControllerDocs {
 
     @Override
     @GetMapping
-    public ResponseEntity<ApiResponse<PageResponse<MyFavoriteResponse>>> find(
+    public ResponseEntity<ApiResponse<MyFavoritePageResponse>> find(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Specialty specialty,
             @LoginMemberId Long memberId) {
-        return ResponseEntity.ok(ApiResponse.onSuccess(service.find(memberId, page, size)));
+        return ResponseEntity.ok(ApiResponse.onSuccess(service.find(memberId, page, size, specialty)));
     }
 }
