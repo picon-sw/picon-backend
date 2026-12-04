@@ -138,7 +138,7 @@ class ExpertSearchIntegrationTest {
 
     private ExpertSearchCondition condition(String keyword, Specialty specialty, Long style, Long region,
                                             Integer min, Integer max, Integer career, ExpertSort sort, int page, int size) {
-        return new ExpertSearchCondition(keyword, specialty, style, region, min, max, career, null, sort, page, size);
+        return new ExpertSearchCondition(keyword, specialty, style, region, List.of(), min, max, career, null, sort, page, size);
     }
 
     private ExpertSearchData search(String keyword) {
@@ -619,13 +619,101 @@ class ExpertSearchIntegrationTest {
     }
 
     @Test
+    void singleRegionCodesValueMatchesExactlyAndKeepsAllCardRegions() throws Exception {
+        mvc.perform(get("/api/experts").header("Authorization", authorization)
+                        .queryParam("regionCodes", "1111000000"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(2, 1)))
+                .andExpect(jsonPath("$.result.totalElements").value(2))
+                .andExpect(jsonPath("$.result.content[1].regions[*].regionCode", contains(1111000000, 1165000000)))
+                .andExpect(jsonPath("$.result.content[1].specialties").isArray())
+                .andExpect(jsonPath("$.result.content[1].photoStyles").isArray())
+                .andExpect(jsonPath("$.result.content[1].isFavorite").value(true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"rating", "latest"})
+    void repeatedRegionCodesUseOrWithoutDuplicatingExpertsAcrossPages(String sort) throws Exception {
+        jdbc.update("UPDATE expert SET review_count = 30, created_at = '2026-01-02 00:00:00' WHERE member_id = 1");
+        for (int page = 0; page <= 3; page++) {
+            var response = mvc.perform(get("/api/experts").header("Authorization", authorization)
+                            .queryParam("regionCodes", "1111000000", "1165000000", "1111000000")
+                            .queryParam("sort", sort).queryParam("size", "1").queryParam("page", String.valueOf(page)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.totalElements").value(3))
+                    .andExpect(jsonPath("$.result.totalPages").value(3))
+                    .andExpect(jsonPath("$.result.last").value(page >= 2));
+            if (page == 3) {
+                response.andExpect(jsonPath("$.result.content").isEmpty());
+            } else {
+                response.andExpect(jsonPath("$.result.content[*].expertId", contains(3 - page)));
+            }
+        }
+    }
+
+    @Test
+    void combinesRegionCodesAcrossProvincesAndIgnoresUnknownNumericCodes() throws Exception {
+        jdbc.update("INSERT INTO region (region_code, first_depth, second_depth) VALUES (201, '테스트도', '테스트시')");
+        jdbc.update("INSERT INTO expert_region (member_id, region_code, created_at) VALUES (4, 201, CURRENT_TIMESTAMP)");
+        mvc.perform(get("/api/experts").header("Authorization", authorization)
+                        .queryParam("regionCodes", "1111000000", "201", "999"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(2, 1, 4)))
+                .andExpect(jsonPath("$.result.totalElements").value(3));
+        mvc.perform(get("/api/experts").header("Authorization", authorization).queryParam("regionCodes", "999"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content").isEmpty())
+                .andExpect(jsonPath("$.result.totalElements").value(0));
+    }
+
+    @Test
+    void combinesRegionCodesWithHierarchyKeywordAndExistingFilters() throws Exception {
+        insertKeywordStyleHierarchy();
+        mvc.perform(get("/api/experts").header("Authorization", authorization)
+                        .queryParam("regionCodes", "1111000000", "1165000000")
+                        .queryParam("keyword", "증명사진").queryParam("photoStyleId", "201")
+                        .queryParam("specialty", "SHOOTING")
+                        .queryParam("minPrice", "70000").queryParam("maxPrice", "90000")
+                        .queryParam("minCareerYears", "3").queryParam("maxCareerYears", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(1)))
+                .andExpect(jsonPath("$.result.totalElements").value(1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"regionCodes=abc", "regionCodes=", "regionCodes=1111000000&regionCodes=",
+            "regionCodes=9223372036854775808", "regionCodes=1111000000,1165000000",
+            "regionCodes[]=1111000000", "regionCodes[0]=1111000000",
+            "regionCodes=1111000000&regionCodes[]=1165000000",
+            "regionCode=1111000000&regionCodes=1165000000", "regionCode=&regionCodes=1165000000"})
+    void rejectsMalformedOrConflictingRegionCodesBeforeSearch(String query) throws Exception {
+        mvc.perform(get("/api/experts?" + query).header("Authorization", authorization))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        verifyNoInteractions(repository, imageUrlProvider);
+    }
+
+    @Test
     void openApiDocumentsSearchErrorExamplesAndHidesResolvedMemberId() throws Exception {
         String operation = "$.paths['/api/experts'].get";
         var response = mvc.perform(get("/api/v3/api-docs").with(httpBasic("swagger-test", "swagger-test")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath(operation + ".parameters[?(@.name == 'memberId')]").isEmpty())
+                .andExpect(jsonPath(operation + ".parameters[?(@.name == 'parameters')]").isEmpty())
                 .andExpect(jsonPath(operation + ".description", org.hamcrest.Matchers.containsString(
                         "소분류 스타일명이 일치하면 해당 소분류의 부모 중분류를 직접 등록한 전문가도 검색 후보에 포함합니다.")));
+        String regionCodes = operation + ".parameters[?(@.name == 'regionCodes')]";
+        response.andExpect(jsonPath(regionCodes + ".in", contains("query")))
+                .andExpect(jsonPath(regionCodes + ".schema.type", contains("array")))
+                .andExpect(jsonPath(regionCodes + ".schema.items.format", contains("int64")))
+                .andExpect(jsonPath(operation + ".parameters[?(@.name == 'regionCode')].schema.format", contains("int64")));
+        var document = new JsonMapper().readTree(response.andReturn().getResponse().getContentAsByteArray());
+        var regionParameter = document.at("/paths/~1api~1experts/get/parameters").valueStream()
+                .filter(parameter -> parameter.path("name").asText().equals("regionCodes"))
+                .findFirst().orElseThrow();
+        assertThat(regionParameter.path("required").asBoolean(false)).isFalse();
+        assertThat(regionParameter.path("style").asText("form")).isEqualTo("form");
+        assertThat(regionParameter.path("explode").asBoolean(true)).isTrue();
         String maxCareerYears = operation + ".parameters[?(@.name == 'maxCareerYears')]";
         response.andExpect(jsonPath(maxCareerYears + ".in", contains("query")))
                 .andExpect(jsonPath(maxCareerYears + ".required", contains(false)))

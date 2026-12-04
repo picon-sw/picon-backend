@@ -7,6 +7,10 @@ import cloud.picon.backend.domain.expert.entity.Specialty;
 import cloud.picon.backend.global.apipayload.PageResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.Explode;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.enums.ParameterStyle;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -14,11 +18,20 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.MultiValueMap;
 
 @Tag(name = "Experts", description = "전문가 검색")
 public interface ExpertControllerDocs {
 
-    @Operation(summary = "전문가 검색 및 목록 조회", description = """
+    @Operation(summary = "전문가 검색 및 목록 조회",
+            parameters = @Parameter(name = "regionCodes", in = ParameterIn.QUERY,
+                    style = ParameterStyle.FORM, explode = Explode.TRUE,
+                    array = @ArraySchema(schema = @Schema(type = "integer", format = "int64")),
+                    description = "선택적 반복 키입니다 (regionCodes=CODE_A&regionCodes=CODE_B). "
+                            + "지역 코드는 정확 일치하며 지역끼리는 OR로 결합하고 중복은 제거합니다. "
+                            + "regionCode와 동시 전달, 빈 값, 잘못된 형식, CSV 및 배열 키는 400입니다. "
+                            + "미등록 숫자 코드는 매칭되지 않으며 시·도 하위 지역을 확장하지 않습니다."),
+            description = """
             등록 전문가 중 닉네임이 있는 회원을 조회합니다. 온보딩 완료 여부로 제한하지 않습니다.
             keyword는 앞뒤 공백을 제거한 뒤 닉네임·소개·직접 등록한 사진 스타일 이름에서 부분 검색합니다.
             소분류 스타일명이 일치하면 해당 소분류의 부모 중분류를 직접 등록한 전문가도 검색 후보에 포함합니다.
@@ -58,7 +71,8 @@ public interface ExpertControllerDocs {
                     + "하한이 상한보다 크면 400 INVALID_REQUEST이며, 생략하면 기존 검색 동작을 유지합니다.",
                     schema = @Schema(type = "integer", format = "int32", minimum = "0")) Integer maxCareerYears,
             String sort, int page, int size,
-            @Parameter(hidden = true) Long memberId);
+            @Parameter(hidden = true) Long memberId,
+            @Parameter(hidden = true) MultiValueMap<String, String> parameters);
 
     @Operation(summary = "전문가 상세 정보 조회", description = """
             등록 전문가 중 닉네임이 설정된 회원의 상세 정보를 조회합니다. 온보딩 완료 여부와 관계없이 조회할 수 있습니다.

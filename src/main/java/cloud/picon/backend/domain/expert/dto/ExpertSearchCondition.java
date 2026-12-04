@@ -4,8 +4,10 @@ import cloud.picon.backend.domain.expert.entity.Specialty;
 import cloud.picon.backend.global.apipayload.code.ErrorCode;
 import cloud.picon.backend.global.apipayload.exception.BusinessException;
 
+import java.util.List;
+
 public record ExpertSearchCondition(
-        String keyword, Specialty specialty, Long photoStyleId, Long regionCode,
+        String keyword, Specialty specialty, Long photoStyleId, Long regionCode, List<Long> regionCodes,
         Integer minPrice, Integer maxPrice, Integer minCareerYears, Integer maxCareerYears,
         ExpertSort sort, int page, int size
 ) {
