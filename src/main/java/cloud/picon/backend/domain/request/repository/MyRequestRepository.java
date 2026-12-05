@@ -16,6 +16,7 @@ import java.sql.Types;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -134,12 +135,13 @@ public class MyRequestRepository {
                 : null;
         var region = Stream.of(row.getString("first_depth"), row.getString("second_depth"), row.getString("third_depth"))
                 .filter(Objects::nonNull).filter(value -> !value.isBlank()).toList();
+        // JPA auditing records the UTC JVM wall time in the request DATETIME column.
+        var createdAt = row.getObject("created_at", LocalDateTime.class).atOffset(ZoneOffset.UTC);
         return new Item(requestId, row.getString("title"), RequestServiceType.valueOf(row.getString("service_type")),
                 RequestStatus.valueOf(row.getString("status")), displayStatus, row.getLong("proposal_count"),
                 date(row, "preferred_date"), time(row, "preferred_time"),
                 region.isEmpty() ? null : String.join(" ", region), row.getString("location_detail"),
-                row.getObject("people_count", Integer.class), null, reservation,
-                row.getObject("created_at", LocalDateTime.class).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
+                row.getObject("people_count", Integer.class), null, reservation, createdAt);
     }
 
     private String date(ResultSet row, String column) throws SQLException {

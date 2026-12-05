@@ -7,13 +7,13 @@ import org.springframework.test.context.DynamicPropertySource;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 
-@EnabledIfEnvironmentVariable(named = "PICON_ISSUE93_MYSQL_PORT", matches = "[1-9][0-9]{0,4}")
+@EnabledIfEnvironmentVariable(named = "PICON_TEST_MYSQL_SUITE", matches = "requests")
 class MySqlMyRequestApiIntegrationTest extends MyRequestApiIntegrationTest {
     @DynamicPropertySource
     static void isolatedMySql(DynamicPropertyRegistry properties) throws SQLException {
-        int port = Integer.parseInt(System.getenv("PICON_ISSUE93_MYSQL_PORT"));
-        String hostname = System.getenv("PICON_ISSUE93_MYSQL_HOST");
-        String password = System.getenv("PICON_ISSUE93_MYSQL_PASSWORD");
+        int port = Integer.parseInt(System.getenv("PICON_TEST_MYSQL_PORT"));
+        String hostname = System.getenv("PICON_TEST_MYSQL_HOSTNAME");
+        String password = System.getenv("PICON_TEST_MYSQL_PASSWORD");
         String schema = "picon_issue93_test";
         String user = "request_test";
         if (port < 1024 || port > 65535 || port == 3306 || port == 3307 || port == 33060

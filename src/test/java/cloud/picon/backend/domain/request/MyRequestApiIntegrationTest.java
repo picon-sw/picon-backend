@@ -18,6 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.HashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -88,7 +92,7 @@ class MyRequestApiIntegrationTest {
                 .andExpect(jsonPath("$.result.content[7].proposalCount").value(2))
                 .andExpect(jsonPath("$.result.content[7].selectionDeadline").value(nullValue()))
                 .andExpect(jsonPath("$.result.content[7].preferredTime").value(nullValue()))
-                .andExpect(jsonPath("$.result.content[7].createdAt").value("2026-12-05T10:00:00"))
+                .andExpect(jsonPath("$.result.content[7].createdAt").value("2026-12-05T10:00:00Z"))
                 .andExpect(jsonPath("$.result.totalElements").value(10))
                 .andExpect(jsonPath("$.result.inProgressCount").value(8))
                 .andExpect(jsonPath("$.result.completedCount").value(2));
@@ -177,12 +181,37 @@ class MyRequestApiIntegrationTest {
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "2026-12-05T14:59:59, 2026-12-05T23:59:59",
+            "2026-12-05T15:00:00, 2026-12-06T00:00:00"
+    })
+    void returnsStoredUtcInstantAcrossKoreanMidnight(String utcDateTime, String koreanDateTime) throws Exception {
+        member(1);
+        request(10, 1, "REQUESTED");
+        var stored = LocalDateTime.parse(utcDateTime);
+        jdbc.update("UPDATE `request` SET created_at = ? WHERE request_id = ?", stored, 10);
+
+        var response = mvc.perform(get(PATH).header("Authorization", bearer(1)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[0].createdAt").value(utcDateTime + "Z"))
+                .andExpect(jsonPath("$.result.content[0].selectionDeadline").value(nullValue()))
+                .andReturn().getResponse();
+        var item = new JsonMapper().readTree(response.getContentAsByteArray()).at("/result/content/0");
+        var createdAt = OffsetDateTime.parse(item.path("createdAt").asText());
+        assertThat(createdAt.toInstant()).isEqualTo(stored.toInstant(ZoneOffset.UTC));
+        assertThat(createdAt.atZoneSameInstant(ZoneId.of("Asia/Seoul")).toLocalDateTime())
+                .isEqualTo(LocalDateTime.parse(koreanDateTime));
+    }
+
     @Test
     void documentsRequestParametersAndResponseContract() throws Exception {
         var response = mvc.perform(get("/api/v3/api-docs").with(httpBasic("swagger-test", "swagger-test")))
                 .andExpect(status().isOk()).andReturn().getResponse();
         JsonNode document = new JsonMapper().readTree(response.getContentAsByteArray());
         JsonNode operation = document.at("/paths/~1api~1members~1me~1requests/get");
+        assertThat(operation.path("tags").valueStream().map(JsonNode::asText)).containsExactly("Requests");
+        assertThat(operation.path("tags")).isEqualTo(document.at("/paths/~1api~1requests/post/tags"));
         assertThat(operation.at("/security/0/bearerAuth").isArray()).isTrue();
         assertThat(document.at("/components/securitySchemes/bearerAuth/scheme").asText()).isEqualTo("bearer");
         for (String code : new String[]{"200", "400", "401", "500"}) {
@@ -212,6 +241,9 @@ class MyRequestApiIntegrationTest {
         assertThat(item.at("/displayStatus/enum").valueStream().map(JsonNode::asText))
                 .containsExactlyInAnyOrder("WAITING_FOR_PROPOSAL", "PROPOSAL_RECEIVED", "RESERVATION_CONFIRMED",
                         "RESERVATION_IN_PROGRESS", "COMPLETED", "CANCELLED", "UNKNOWN");
+        assertThat(item.at("/createdAt/type").asText()).isEqualTo("string");
+        assertThat(item.at("/createdAt/format").asText()).isEqualTo("date-time");
+        assertThat(item.at("/createdAt/example").asText()).isEqualTo("2026-12-05T10:00:00Z");
         JsonNode deadline = item.path("selectionDeadline");
         if (deadline.path("type").isArray()) {
             assertThat(deadline.path("type").valueStream().map(JsonNode::asText)).contains("null");

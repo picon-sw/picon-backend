@@ -7,8 +7,10 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
 
+@Tag(name = "Requests", description = "의뢰")
 public interface MyRequestControllerDocs {
     @Operation(summary = "나의 의뢰 목록 조회", security = @SecurityRequirement(name = "bearerAuth"),
             description = "로그인 회원의 의뢰를 최신순으로 조회합니다. 탭별 건수는 필터 및 페이지와 독립적입니다. "

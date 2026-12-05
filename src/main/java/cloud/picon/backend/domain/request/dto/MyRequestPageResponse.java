@@ -5,6 +5,7 @@ import cloud.picon.backend.domain.request.entity.enums.RequestStatus;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 
 public record MyRequestPageResponse(
@@ -28,7 +29,9 @@ public record MyRequestPageResponse(
             String region, String locationDetail, Integer peopleCount,
             @Schema(description = "MVP에서는 항상 명시적 null", nullable = true, types = {"string", "null"})
             String selectionDeadline,
-            ReservationSummary reservation, String createdAt
+            ReservationSummary reservation,
+            @Schema(description = "의뢰 생성 시각 (UTC)", example = "2026-12-05T10:00:00Z")
+            OffsetDateTime createdAt
     ) {}
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
