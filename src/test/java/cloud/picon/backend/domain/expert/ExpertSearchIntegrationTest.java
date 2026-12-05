@@ -12,6 +12,7 @@ import cloud.picon.backend.global.s3.S3ImageUrlProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -619,6 +620,104 @@ class ExpertSearchIntegrationTest {
                 """, price)).isInstanceOf(DuplicateKeyException.class);
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "강남, 1", "강남구, 1",
+            "마포, 2", "마포구, 2",
+            "서울, 3", "서울특별시, 3",
+            "경기, 4", "경기도, 4"
+    })
+    void keywordMatchesRegisteredCityProvinceAndDistrictNames(String keyword, int expertId) throws Exception {
+        jdbc.update("UPDATE region SET first_depth = '테스트도', second_depth = '테스트시'");
+        jdbc.update("""
+                INSERT INTO region (region_code, first_depth, second_depth, third_depth)
+                VALUES (1168000000, '테스트도', '강남구', NULL),
+                       (1144000000, '테스트도', '마포구', NULL),
+                       (1156000000, '서울특별시', '영등포구', NULL),
+                       (4100000000, '경기도', NULL, NULL)
+                """);
+        jdbc.update("""
+                INSERT INTO expert_region (member_id, region_code, created_at)
+                VALUES (1, 1168000000, CURRENT_TIMESTAMP), (2, 1144000000, CURRENT_TIMESTAMP),
+                       (3, 1156000000, CURRENT_TIMESTAMP), (4, 4100000000, CURRENT_TIMESTAMP)
+                """);
+
+        mvc.perform(get("/api/experts").header("Authorization", authorization).queryParam("keyword", keyword))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(expertId)))
+                .andExpect(jsonPath("$.result.totalElements").value(1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"서초동", "부산", "서울특별시 서초구"})
+    void keywordIgnoresThirdDepthUnregisteredRegionsAndCombinedNames(String keyword) throws Exception {
+        jdbc.update("UPDATE region SET third_depth = '서초동' WHERE region_code = 1165000000");
+        jdbc.update("INSERT INTO region (region_code, first_depth, second_depth) VALUES (2611000000, '부산광역시', '중구')");
+
+        mvc.perform(get("/api/experts").header("Authorization", authorization).queryParam("keyword", keyword))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content").isEmpty())
+                .andExpect(jsonPath("$.result.totalElements").value(0));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"%", "_", "!"})
+    void regionKeywordTreatsLikeSpecialCharactersAsLiteral(String keyword) throws Exception {
+        jdbc.update("UPDATE region SET second_depth = '테스트!100%_구' WHERE region_code = 1111000000");
+        jdbc.update("UPDATE member SET nickname = '다른 전문가' WHERE member_id = 4");
+
+        mvc.perform(get("/api/experts").header("Authorization", authorization).queryParam("keyword", keyword))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(2, 1)))
+                .andExpect(jsonPath("$.result.totalElements").value(2));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"regionCode=1111000000", "regionCodes=999&regionCodes=1111000000"})
+    void regionKeywordAndExactCodeFiltersCanMatchDifferentRegisteredRegions(String query) throws Exception {
+        mvc.perform(get("/api/experts?" + query).header("Authorization", authorization)
+                        .queryParam("keyword", "서초"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(1)))
+                .andExpect(jsonPath("$.result.totalElements").value(1))
+                .andExpect(jsonPath("$.result.content[0].regions[*].regionCode", contains(1111000000, 1165000000)));
+    }
+
+    @Test
+    void regionKeywordCombinesWithSpecialtyPriceCareerAndDirectPhotoStyleFilters() throws Exception {
+        mvc.perform(get("/api/experts").header("Authorization", authorization)
+                        .queryParam("keyword", "서울").queryParam("specialty", "SHOOTING")
+                        .queryParam("minPrice", "70000").queryParam("maxPrice", "90000")
+                        .queryParam("minCareerYears", "3").queryParam("maxCareerYears", "3")
+                        .queryParam("photoStyleId", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(1)))
+                .andExpect(jsonPath("$.result.totalElements").value(1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"rating", "latest"})
+    void regionKeywordCountsEachExpertOnceAcrossSortedPages(String sort) throws Exception {
+        // Expert 1 matches by nickname and by two regions. The other experts each match by region.
+        jdbc.update("UPDATE member SET nickname = '서울 전문가' WHERE member_id = 1");
+        jdbc.update("UPDATE expert SET created_at = '2026-01-03 00:00:00' WHERE member_id = 1");
+        var expectedOrder = sort.equals("rating") ? List.of(3, 2, 1) : List.of(1, 3, 2);
+        for (int page = 0; page <= expectedOrder.size(); page++) {
+            var response = mvc.perform(get("/api/experts").header("Authorization", authorization)
+                            .queryParam("keyword", "서울").queryParam("sort", sort)
+                            .queryParam("size", "1").queryParam("page", String.valueOf(page)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.totalElements").value(3))
+                    .andExpect(jsonPath("$.result.totalPages").value(3))
+                    .andExpect(jsonPath("$.result.last").value(page >= 2));
+            if (page == expectedOrder.size()) {
+                response.andExpect(jsonPath("$.result.content").isEmpty());
+            } else {
+                response.andExpect(jsonPath("$.result.content[*].expertId", contains(expectedOrder.get(page))));
+            }
+        }
+    }
+
     @Test
     void singleRegionCodesValueMatchesExactlyAndKeepsAllCardRegions() throws Exception {
         mvc.perform(get("/api/experts").header("Authorization", authorization)
@@ -657,7 +756,8 @@ class ExpertSearchIntegrationTest {
         String[] codes = IntStream.rangeClosed(1, 20).mapToObj(Integer::toString).toArray(String[]::new);
         codes[0] = "1111000000";
         codes[1] = "1165000000";
-        mvc.perform(get("/api/experts").header("Authorization", authorization).queryParam("regionCodes", codes))
+        mvc.perform(get("/api/experts").header("Authorization", authorization)
+                        .queryParam("keyword", "서울").queryParam("regionCodes", codes))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.content[*].expertId", contains(3, 2, 1)))
                 .andExpect(jsonPath("$.result.totalElements").value(3));
@@ -670,7 +770,8 @@ class ExpertSearchIntegrationTest {
         if (includeDuplicate) {
             codes[20] = codes[0];
         }
-        mvc.perform(get("/api/experts").header("Authorization", authorization).queryParam("regionCodes", codes))
+        mvc.perform(get("/api/experts").header("Authorization", authorization)
+                        .queryParam("keyword", "서울").queryParam("regionCodes", codes))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         verifyNoInteractions(repository, imageUrlProvider);
@@ -736,6 +837,8 @@ class ExpertSearchIntegrationTest {
         var regionParameter = document.at("/paths/~1api~1experts/get/parameters").valueStream()
                 .filter(parameter -> parameter.path("name").asText().equals("regionCodes"))
                 .findFirst().orElseThrow();
+        assertThat(document.at("/paths/~1api~1experts/get/description").asText())
+                .contains("등록 활동 지역의 시·도 및 시·군·구 명칭");
         assertThat(regionParameter.path("required").asBoolean(false)).isFalse();
         assertThat(regionParameter.path("schema").path("maxItems").asInt()).isEqualTo(20);
         assertThat(regionParameter.path("description").asText()).contains("중복 제거 전 최대 20개");
