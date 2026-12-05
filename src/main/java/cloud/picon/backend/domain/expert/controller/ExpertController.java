@@ -12,7 +12,10 @@ import cloud.picon.backend.global.apipayload.exception.BusinessException;
 import cloud.picon.backend.global.jwt.LoginMemberId;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/experts")
@@ -37,10 +40,33 @@ public class ExpertController implements ExpertControllerDocs {
             @RequestParam(required = false) String sort,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
-            @LoginMemberId Long memberId) {
+            @LoginMemberId Long memberId,
+            @RequestParam MultiValueMap<String, String> parameters) {
         ExpertSearchCondition condition = new ExpertSearchCondition(keyword, specialty, photoStyleId, regionCode,
+                parseRegionCodes(parameters),
                 minPrice, maxPrice, minCareerYears, maxCareerYears, ExpertSort.from(sort == null ? "rating" : sort), page, size);
         return ResponseEntity.ok(ApiResponse.onSuccess(expertService.search(condition, memberId)));
+    }
+
+    private List<Long> parseRegionCodes(MultiValueMap<String, String> parameters) {
+        // Read exact query keys before collection conversion can accept CSV or bracket notation.
+        if (parameters.keySet().stream().anyMatch(key -> key.startsWith("regionCodes["))) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        var values = parameters.get("regionCodes");
+        if (values == null) {
+            return List.of();
+        }
+        if (parameters.containsKey("regionCode") || parameters.containsKey("regionCode[]")
+                || values.isEmpty() || values.size() > MAX_REGION_CODES
+                || values.stream().anyMatch(value -> !value.matches("[0-9]+"))) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        try {
+            return values.stream().map(Long::valueOf).distinct().toList();
+        } catch (NumberFormatException exception) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
     }
 
     @Override

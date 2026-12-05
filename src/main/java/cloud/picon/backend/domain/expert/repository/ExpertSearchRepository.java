@@ -73,6 +73,14 @@ public class ExpertSearchRepository {
             sql.append("AND EXISTS (SELECT 1 FROM expert_region er JOIN region r ON r.region_code = er.region_code WHERE er.member_id = e.member_id AND er.region_code = :regionCode)\n");
             parameters.addValue("regionCode", condition.regionCode());
         }
+        if (!condition.regionCodes().isEmpty()) {
+            sql.append("""
+                    AND EXISTS (SELECT 1 FROM expert_region er
+                                JOIN region r ON r.region_code = er.region_code
+                                WHERE er.member_id = e.member_id AND er.region_code IN (:regionCodes))
+                    """);
+            parameters.addValue("regionCodes", condition.regionCodes());
+        }
         if (condition.minCareerYears() != null) {
             sql.append("AND e.career_years >= :minCareerYears\n");
             parameters.addValue("minCareerYears", condition.minCareerYears());
