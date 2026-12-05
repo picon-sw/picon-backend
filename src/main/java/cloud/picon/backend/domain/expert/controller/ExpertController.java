@@ -58,7 +58,8 @@ public class ExpertController implements ExpertControllerDocs {
             return List.of();
         }
         if (parameters.containsKey("regionCode") || parameters.containsKey("regionCode[]")
-                || values.isEmpty() || values.stream().anyMatch(value -> !value.matches("[0-9]+"))) {
+                || values.isEmpty() || values.size() > MAX_REGION_CODES
+                || values.stream().anyMatch(value -> !value.matches("[0-9]+"))) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         try {

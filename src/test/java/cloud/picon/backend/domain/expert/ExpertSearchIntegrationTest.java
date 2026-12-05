@@ -34,6 +34,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -652,6 +653,30 @@ class ExpertSearchIntegrationTest {
     }
 
     @Test
+    void acceptsTwentyRegionCodes() throws Exception {
+        String[] codes = IntStream.rangeClosed(1, 20).mapToObj(Integer::toString).toArray(String[]::new);
+        codes[0] = "1111000000";
+        codes[1] = "1165000000";
+        mvc.perform(get("/api/experts").header("Authorization", authorization).queryParam("regionCodes", codes))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[*].expertId", contains(3, 2, 1)))
+                .andExpect(jsonPath("$.result.totalElements").value(3));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectsTwentyOneRegionCodesBeforeDeduplication(boolean includeDuplicate) throws Exception {
+        String[] codes = IntStream.rangeClosed(1, 21).mapToObj(Integer::toString).toArray(String[]::new);
+        if (includeDuplicate) {
+            codes[20] = codes[0];
+        }
+        mvc.perform(get("/api/experts").header("Authorization", authorization).queryParam("regionCodes", codes))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        verifyNoInteractions(repository, imageUrlProvider);
+    }
+
+    @Test
     void combinesRegionCodesAcrossProvincesAndIgnoresUnknownNumericCodes() throws Exception {
         jdbc.update("INSERT INTO region (region_code, first_depth, second_depth) VALUES (201, '테스트도', '테스트시')");
         jdbc.update("INSERT INTO expert_region (member_id, region_code, created_at) VALUES (4, 201, CURRENT_TIMESTAMP)");
@@ -712,6 +737,8 @@ class ExpertSearchIntegrationTest {
                 .filter(parameter -> parameter.path("name").asText().equals("regionCodes"))
                 .findFirst().orElseThrow();
         assertThat(regionParameter.path("required").asBoolean(false)).isFalse();
+        assertThat(regionParameter.path("schema").path("maxItems").asInt()).isEqualTo(20);
+        assertThat(regionParameter.path("description").asText()).contains("중복 제거 전 최대 20개");
         assertThat(regionParameter.path("style").asText("form")).isEqualTo("form");
         assertThat(regionParameter.path("explode").asBoolean(true)).isTrue();
         String maxCareerYears = operation + ".parameters[?(@.name == 'maxCareerYears')]";

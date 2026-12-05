@@ -23,12 +23,15 @@ import org.springframework.util.MultiValueMap;
 @Tag(name = "Experts", description = "전문가 검색")
 public interface ExpertControllerDocs {
 
+    int MAX_REGION_CODES = 20;
+
     @Operation(summary = "전문가 검색 및 목록 조회",
             parameters = @Parameter(name = "regionCodes", in = ParameterIn.QUERY,
                     style = ParameterStyle.FORM, explode = Explode.TRUE,
-                    array = @ArraySchema(schema = @Schema(type = "integer", format = "int64")),
+                    array = @ArraySchema(maxItems = MAX_REGION_CODES, schema = @Schema(type = "integer", format = "int64")),
                     description = "선택적 반복 키입니다 (regionCodes=CODE_A&regionCodes=CODE_B). "
                             + "지역 코드는 정확 일치하며 지역끼리는 OR로 결합하고 중복은 제거합니다. "
+                            + "중복 제거 전 최대 " + MAX_REGION_CODES + "개까지 전달할 수 있으며, 초과하면 400 INVALID_REQUEST입니다. "
                             + "regionCode와 동시 전달, 빈 값, 잘못된 형식, CSV 및 배열 키는 400입니다. "
                             + "미등록 숫자 코드는 매칭되지 않으며 시·도 하위 지역을 확장하지 않습니다."),
             description = """
