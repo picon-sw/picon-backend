@@ -7,16 +7,19 @@ import org.springframework.test.context.DynamicPropertySource;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 
-@EnabledIfEnvironmentVariable(named = "PICON_CONTEST_MYSQL_PORT", matches = "[1-9][0-9]{3,4}")
+@EnabledIfEnvironmentVariable(named = "PICON_TEST_MYSQL_SUITE", matches = "contest")
 class MySqlContestPersistenceIntegrationTest extends ContestPersistenceIntegrationTest {
 
     @DynamicPropertySource
     static void isolatedMySql(DynamicPropertyRegistry properties) throws SQLException {
-        int port = Integer.parseInt(System.getenv("PICON_CONTEST_MYSQL_PORT"));
-        String serverUuid = System.getenv("PICON_CONTEST_MYSQL_SERVER_UUID");
-        String password = System.getenv("PICON_CONTEST_MYSQL_PASSWORD");
-        if (port < 1024 || port > 65535 || port == 3306 || port == 3307 || port == 33060
-                || serverUuid == null || serverUuid.isBlank() || password == null || password.isBlank()) {
+        String portValue = requiredEnv("PICON_TEST_MYSQL_PORT");
+        String serverUuid = requiredEnv("PICON_TEST_MYSQL_SERVER_UUID");
+        String password = requiredEnv("PICON_TEST_MYSQL_PASSWORD");
+        if (!portValue.matches("[1-9][0-9]{3,4}")) {
+            throw new IllegalStateException("PICON_TEST_MYSQL_PORT must be a valid dedicated MySQL port");
+        }
+        int port = Integer.parseInt(portValue);
+        if (port < 1024 || port > 65535 || port == 3306 || port == 3307 || port == 33060) {
             throw new IllegalStateException("Expected a disposable local MySQL test instance");
         }
         String username = "contest_test";
@@ -44,5 +47,13 @@ class MySqlContestPersistenceIntegrationTest extends ContestPersistenceIntegrati
         properties.add("spring.datasource.driver-class-name", () -> "com.mysql.cj.jdbc.Driver");
         properties.add("spring.datasource.username", () -> username);
         properties.add("spring.datasource.password", () -> password);
+    }
+
+    private static String requiredEnv(String name) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException(name + " is required when PICON_TEST_MYSQL_SUITE=contest");
+        }
+        return value;
     }
 }
