@@ -1,12 +1,12 @@
 package cloud.picon.backend.domain.favorite.service;
 
-import cloud.picon.backend.domain.expert.dto.ExpertPhotoStyleResponse;
 import cloud.picon.backend.domain.expert.entity.Specialty;
 import cloud.picon.backend.domain.expert.repository.ExpertSearchRepository;
 import cloud.picon.backend.domain.expert.service.ExpertImageUrls;
 import cloud.picon.backend.domain.expert.service.ExpertProfileImageValidator;
-import cloud.picon.backend.domain.favorite.dto.MyFavoriteResponse;
+import cloud.picon.backend.domain.expert.service.ExpertSpecialtyValidator;
 import cloud.picon.backend.domain.favorite.dto.MyFavoritePageResponse;
+import cloud.picon.backend.domain.favorite.dto.MyFavoriteResponse;
 import cloud.picon.backend.domain.favorite.repository.MyFavoriteRepository;
 import cloud.picon.backend.global.apipayload.PageResponse;
 import cloud.picon.backend.global.apipayload.code.ErrorCode;
@@ -27,6 +27,7 @@ public class MyFavoriteService {
     private final MyFavoriteRepository repository;
     private final ExpertSearchRepository expertSearchRepository;
     private final ExpertProfileImageValidator profileImageValidator;
+    private final ExpertSpecialtyValidator specialtyValidator;
     private final ExpertImageUrls imageUrls;
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -36,17 +37,25 @@ public class MyFavoriteService {
         }
         var result = repository.findPage(memberId, page, size, specialty);
         var favorites = result.page();
+        if (favorites.content().isEmpty()) {
+            return MyFavoritePageResponse.from(PageResponse.of(List.of(), page, size, favorites.totalElements()),
+                    result.tabCounts());
+        }
         for (var favorite : favorites.content()) {
             profileImageValidator.validate(favorite.expertId(), favorite.profileImageKey());
         }
         var ids = favorites.content().stream().map(MyFavoriteRepository.FavoriteRow::expertId).toList();
-        Map<Long, List<ExpertPhotoStyleResponse>> photoStyles = ids.isEmpty()
-                ? Map.of() : expertSearchRepository.findMiddlePhotoStyles(ids);
+        var specialties = expertSearchRepository.findSpecialties(ids);
+        specialties.forEach(specialtyValidator::validate);
+        var photoStyles = expertSearchRepository.findMiddlePhotoStyles(ids);
+        var representativeImages = expertSearchRepository.findRepresentativeImages(ids, specialty);
         Map<String, String> urls = new HashMap<>();
         var content = favorites.content().stream().map(favorite -> new MyFavoriteResponse(
                 favorite.expertId(), favorite.nickname(), imageUrls.resolve(favorite.profileImageKey(), urls),
+                imageUrls.resolve(representativeImages.get(favorite.expertId()), urls),
                 favorite.introduction(), favorite.startingPrice(), favorite.rating(), favorite.reviewCount(), true,
-                List.copyOf(photoStyles.getOrDefault(favorite.expertId(), List.of()))))
+                List.copyOf(photoStyles.getOrDefault(favorite.expertId(), List.of())),
+                List.copyOf(specialties.getOrDefault(favorite.expertId(), List.of()))))
                 .toList();
         return MyFavoritePageResponse.from(PageResponse.of(content, page, size, favorites.totalElements()),
                 result.tabCounts());

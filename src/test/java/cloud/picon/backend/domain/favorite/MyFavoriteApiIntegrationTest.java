@@ -1,5 +1,6 @@
 package cloud.picon.backend.domain.favorite;
 
+import cloud.picon.backend.domain.expert.entity.Specialty;
 import cloud.picon.backend.domain.expert.repository.ExpertSearchRepository;
 import cloud.picon.backend.global.jwt.JwtProvider;
 import cloud.picon.backend.global.s3.S3ImageUrlProvider;
@@ -11,6 +12,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -24,6 +26,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
 import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
@@ -55,7 +58,7 @@ class MyFavoriteApiIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        for (String table : List.of("favorite", "expert_photo_style", "expert_specialty", "expert", "member")) {
+        for (String table : List.of("favorite", "expert_image", "expert_photo_style", "expert_specialty", "expert", "member")) {
             jdbc.update("DELETE FROM " + table);
         }
         jdbc.update("DELETE FROM photo_style WHERE photo_style_id = 121");
@@ -142,7 +145,93 @@ class MyFavoriteApiIntegrationTest {
                 .andExpect(jsonPath("$.result.totalPages").value(2))
                 .andExpect(jsonPath("$.result.last").value(false));
         verify(expertSearchRepository).findMiddlePhotoStyles(List.of(10L, 11L, 12L, 13L));
+        verify(expertSearchRepository).findSpecialties(List.of(10L, 11L, 12L, 13L));
+        verify(expertSearchRepository).findRepresentativeImages(List.of(10L, 11L, 12L, 13L), null);
         verifyNoMoreInteractions(expertSearchRepository);
+    }
+
+    @Test
+    void representativeImagesMatchSearchForAllAndFilteredTabs() throws Exception {
+        for (long id = 10; id <= 13; id++) {
+            seedExpert(id, "Studio " + id);
+            favorite(MEMBER, id, TIME.minusDays(id));
+            price(id, "SHOOTING", 80000);
+        }
+        image(100, 10, "SHOOTING", "shoot-older.jpg", TIME.minusDays(1));
+        image(101, 10, "SHOOTING", "shoot-lower-id.jpg", TIME);
+        image(102, 10, "SHOOTING", "shoot.jpg", TIME);
+        image(103, 10, "EDITING", "edit-latest.jpg", TIME.plusDays(1));
+        image(104, 11, "EDITING", "fallback.jpg", TIME);
+        image(105, 13, "SHOOTING", "   ", TIME);
+        when(imageUrlProvider.getImageUrl(anyString()))
+                .thenAnswer(call -> "https://images.example.invalid/" + call.getArgument(0));
+
+        for (String filter : List.of("", "?specialty=SHOOTING")) {
+            var favoriteResponse = mvc.perform(get(PATH + filter).header("Authorization", bearer(MEMBER)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.content[0].representativeImage").value(
+                            "https://images.example.invalid/" + (filter.isEmpty() ? "edit-latest.jpg" : "shoot.jpg")))
+                    .andExpect(jsonPath("$.result.content[1].representativeImage").value("https://images.example.invalid/fallback.jpg"))
+                    .andExpect(jsonPath("$.result.content[2].representativeImage").value((Object) null))
+                    .andExpect(jsonPath("$.result.content[3].representativeImage").value((Object) null))
+                    .andReturn().getResponse();
+            var searchResponse = mvc.perform(get("/api/experts" + filter).header("Authorization", bearer(MEMBER)))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            var searchCards = mapper.readTree(searchResponse.getContentAsByteArray()).at("/result/content");
+            for (var card : mapper.readTree(favoriteResponse.getContentAsByteArray()).at("/result/content")) {
+                var match = java.util.stream.StreamSupport.stream(searchCards.spliterator(), false)
+                        .filter(expert -> expert.path("expertId").equals(card.path("expertId")))
+                        .findFirst().orElseThrow();
+                assertThat(card.get("representativeImage")).isEqualTo(match.get("representativeImage"));
+                assertThat(card.get("specialties")).isEqualTo(match.get("specialties"));
+            }
+        }
+        verify(imageUrlProvider, never()).getImageUrl("   ");
+    }
+
+    @Test
+    void representativeImageSigningFailureReturnsCommonServerError() throws Exception {
+        seedExpert(10, "Studio");
+        favorite(MEMBER, 10, TIME);
+        image(100, 10, "SHOOTING", "portrait.jpg", TIME);
+        when(imageUrlProvider.getImageUrl("portrait.jpg")).thenThrow(new IllegalStateException("Signing failed"));
+
+        mvc.perform(get(PATH).header("Authorization", bearer(MEMBER)))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"));
+    }
+
+    @Test
+    void returnsRegisteredSpecialtiesInSearchOrderWithoutChangingStartingPrice() throws Exception {
+        for (long id = 10; id <= 13; id++) {
+            seedExpert(id, "Studio " + id);
+            favorite(MEMBER, id, TIME.minusDays(id));
+        }
+        price(10, "SHOOTING", 80000);
+        price(11, "EDITING", 0);
+        price(12, "SHOOTING", 60000);
+        price(12, "EDITING", -1);
+        assertThatThrownBy(() -> price(13, "EDITING", null)).isInstanceOf(DataIntegrityViolationException.class);
+
+        mvc.perform(get(PATH).header("Authorization", bearer(MEMBER)))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"result":{"content":[
+                          {"expertId":10,"specialties":[{"name":"SHOOTING","basePrice":80000}],"startingPrice":80000},
+                          {"expertId":11,"specialties":[{"name":"EDITING","basePrice":0}],"startingPrice":0},
+                          {"expertId":12,"specialties":[{"name":"EDITING","basePrice":-1},{"name":"SHOOTING","basePrice":60000}],
+                           "startingPrice":60000},
+                          {"expertId":13,"specialties":[],"startingPrice":null}
+                        ]}}
+                        """))
+                .andExpect(jsonPath("$.result.content[2].specialties[*].name", contains("EDITING", "SHOOTING")));
+        mvc.perform(get(PATH).param("specialty", "SHOOTING").header("Authorization", bearer(MEMBER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.content[1].specialties[*].name", contains("EDITING", "SHOOTING")))
+                .andExpect(jsonPath("$.result.tabCounts.all").value(4))
+                .andExpect(jsonPath("$.result.tabCounts.shooting").value(2))
+                .andExpect(jsonPath("$.result.tabCounts.editing").value(2));
+        verify(expertSearchRepository).findRepresentativeImages(List.of(10L, 12L), Specialty.SHOOTING);
     }
 
     @Test
@@ -420,7 +509,12 @@ class MyFavoriteApiIntegrationTest {
         assertThat(styleFields.propertyNames()).containsExactlyInAnyOrder("photoStyleId", "name");
         assertThat(styleFields.path("photoStyleId").path("type").asText()).isEqualTo("integer");
         assertThat(styleFields.path("name").path("type").asText()).isEqualTo("string");
-        for (String field : List.of("profileImage", "introduction", "startingPrice")) {
+        JsonNode specialties = itemFields.path("specialties");
+        assertThat(specialties.path("type").asText()).isEqualTo("array");
+        JsonNode specialtyFields = resolveSchema(document, specialties.path("items")).path("properties");
+        assertThat(specialtyFields.propertyNames()).containsExactlyInAnyOrder("name", "basePrice");
+        assertThat(specialtyFields.path("basePrice").path("type").asText()).isEqualTo("integer");
+        for (String field : List.of("profileImage", "representativeImage", "introduction", "startingPrice")) {
             JsonNode schema = itemFields.path(field);
             boolean allowsNull = schema.path("nullable").asBoolean(false)
                     || java.util.stream.StreamSupport.stream(schema.path("type").spliterator(), false)
@@ -449,11 +543,18 @@ class MyFavoriteApiIntegrationTest {
                 """, id);
     }
 
-    private void price(long expertId, String specialty, int amount) {
+    private void price(long expertId, String specialty, Integer amount) {
         jdbc.update("""
                 INSERT INTO expert_specialty (member_id, name, base_price, created_at, updated_at)
                 VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                 """, expertId, specialty, amount);
+    }
+
+    private void image(long id, long expertId, String specialty, String key, LocalDateTime time) {
+        jdbc.update("""
+                INSERT INTO expert_image (expert_image_id, member_id, specialty, image_key, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, id, expertId, specialty, key, time, time);
     }
 
     private void favorite(long memberId, long expertId, LocalDateTime time) {
