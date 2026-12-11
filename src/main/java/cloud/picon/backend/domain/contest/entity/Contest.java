@@ -11,6 +11,9 @@ import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDate;
 
+/**
+ * Schedule dates are calendar dates in Asia/Seoul. The persisted status determines the current state.
+ */
 @Entity
 @Table(name = "contest", indexes = {
         @Index(name = "idx_contest_start_id", columnList = "start_date, contest_id"),

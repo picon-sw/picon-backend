@@ -1,6 +1,6 @@
 package cloud.picon.backend.domain.contest.entity;
 
-import cloud.picon.backend.domain.member.entity.Member;
+import cloud.picon.backend.domain.expert.entity.Expert;
 import cloud.picon.backend.global.entity.BaseTimeEntity;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
@@ -10,10 +10,13 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 @Entity
-@Table(name = "contest_entry", indexes = {
-        @Index(name = "idx_contest_entry_contest_category", columnList = "contest_id, category"),
-        @Index(name = "idx_contest_entry_member", columnList = "member_id")
-})
+@Table(name = "contest_entry",
+        uniqueConstraints = @UniqueConstraint(name = "uk_contest_entry_contest_expert_category",
+                columnNames = {"contest_id", "expert_id", "category"}),
+        indexes = {
+                @Index(name = "idx_contest_entry_contest_category", columnList = "contest_id, category"),
+                @Index(name = "idx_contest_entry_expert", columnList = "expert_id")
+        })
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ContestEntry extends BaseTimeEntity {
@@ -28,8 +31,8 @@ public class ContestEntry extends BaseTimeEntity {
     private Contest contest;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "member_id", nullable = false, foreignKey = @ForeignKey(name = "fk_contest_entry_member"))
-    private Member member;
+    @JoinColumn(name = "expert_id", nullable = false, foreignKey = @ForeignKey(name = "fk_contest_entry_expert"))
+    private Expert expert;
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
@@ -47,10 +50,10 @@ public class ContestEntry extends BaseTimeEntity {
 
     private Byte finalRank;
 
-    public ContestEntry(Contest contest, Member member, ContestCategory category,
+    public ContestEntry(Contest contest, Expert expert, ContestCategory category,
                         String title, String imageKey, String caption) {
         this.contest = contest;
-        this.member = member;
+        this.expert = expert;
         this.category = category;
         this.title = title;
         this.imageKey = imageKey;

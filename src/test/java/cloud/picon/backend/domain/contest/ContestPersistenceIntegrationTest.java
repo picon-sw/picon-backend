@@ -4,6 +4,7 @@ import cloud.picon.backend.domain.contest.entity.*;
 import cloud.picon.backend.domain.contest.repository.ContestEntryRepository;
 import cloud.picon.backend.domain.contest.repository.ContestRepository;
 import cloud.picon.backend.domain.contest.repository.ContestVoteRepository;
+import cloud.picon.backend.domain.expert.entity.Expert;
 import cloud.picon.backend.domain.member.entity.Member;
 import cloud.picon.backend.domain.member.repository.MemberRepository;
 import jakarta.persistence.EntityManager;
@@ -44,14 +45,14 @@ class ContestPersistenceIntegrationTest {
     @Autowired private EntityManager entityManager;
     @Autowired private JdbcTemplate jdbc;
 
-    private Member author;
+    private Expert author;
     private Member voter;
     private Contest contest;
     private ContestEntry entry;
 
     @BeforeEach
     void persistContestAndEntry() {
-        author = members.save(Member.createKakaoMember(97001L));
+        author = persistExpert(97001L);
         voter = members.save(Member.createKakaoMember(97002L));
         contest = contests.save(new Contest("Autumn", "Share your photos",
                 LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), null, ContestStatus.OPEN));
@@ -76,7 +77,7 @@ class ContestPersistenceIntegrationTest {
 
         var savedEntry = entries.findById(entry.getId()).orElseThrow();
         assertThat(savedEntry.getContest().getId()).isEqualTo(contest.getId());
-        assertThat(savedEntry.getMember().getId()).isEqualTo(author.getId());
+        assertThat(savedEntry.getExpert().getMember().getId()).isEqualTo(author.getId());
         assertThat(savedEntry.getCategory()).isEqualTo(ContestCategory.SHOOTING);
         assertThat(savedEntry.getTitle()).isEqualTo("Forest");
         assertThat(savedEntry.getImageKey()).isEqualTo("contest/forest.jpg");
@@ -92,9 +93,35 @@ class ContestPersistenceIntegrationTest {
     }
 
     @Test
+    void rejectsDuplicateEntryForSameContestExpertAndCategory() {
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO contest_entry (contest_id, expert_id, category, title, image_key, created_at, updated_at)
+                VALUES (?, ?, ?, 'Duplicate', 'contest/duplicate.jpg', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, contest.getId(), author.getId(), ContestCategory.SHOOTING.name()))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .satisfies(error -> assertThat(error.getMessage())
+                        .containsIgnoringCase("uk_contest_entry_contest_expert_category"));
+    }
+
+    @Test
+    void allowsEntriesInAnotherContestOrCategoryAndFromAnotherExpert() {
+        var otherContest = contests.save(new Contest("Winter", "Share your photos",
+                LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), null, ContestStatus.UPCOMING));
+        entries.saveAndFlush(new ContestEntry(otherContest, author, ContestCategory.SHOOTING,
+                "Snow", "contest/snow.jpg", null));
+        entries.saveAndFlush(new ContestEntry(contest, author, ContestCategory.EDITING,
+                "Lake", "contest/lake.jpg", null));
+        var otherExpert = persistExpert(97004L);
+        entries.saveAndFlush(new ContestEntry(contest, otherExpert, ContestCategory.SHOOTING,
+                "Mountain", "contest/mountain.jpg", null));
+
+        assertThat(entries.count()).isEqualTo(4L);
+    }
+
+    @Test
     void enforcesVoteUniquenessPerMemberAndEntry() {
         votes.saveAndFlush(new ContestVote(entry, voter));
-        var otherEntry = entries.saveAndFlush(new ContestEntry(contest, author, ContestCategory.EDITING,
+        var otherEntry = entries.saveAndFlush(new ContestEntry(contest, persistExpert(97004L), ContestCategory.SHOOTING,
                 "Lake", "contest/lake.jpg", "Evening light"));
         votes.saveAndFlush(new ContestVote(otherEntry, voter));
         var otherVoter = members.saveAndFlush(Member.createKakaoMember(97003L));
@@ -111,8 +138,10 @@ class ContestPersistenceIntegrationTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update(INSERT_VOTE, voter.getId(), -1L))
                 .isInstanceOf(DataIntegrityViolationException.class);
-        assertThatThrownBy(() -> jdbc.update("UPDATE contest_entry SET member_id = -1 WHERE entry_id = ?", entry.getId()))
-                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update("UPDATE contest_entry SET expert_id = ? WHERE entry_id = ?",
+                voter.getId(), entry.getId()))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .satisfies(error -> assertThat(error.getMessage()).containsIgnoringCase("fk_contest_entry_expert"));
         assertThatThrownBy(() -> jdbc.update("UPDATE contest_entry SET contest_id = -1 WHERE entry_id = ?", entry.getId()))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
@@ -125,5 +154,14 @@ class ContestPersistenceIntegrationTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update(INSERT_VOTE, null, entry.getId()))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    private Expert persistExpert(long kakaoId) {
+        var member = members.saveAndFlush(Member.createKakaoMember(kakaoId));
+        jdbc.update("""
+                INSERT INTO expert (member_id, created_at, updated_at)
+                VALUES (?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, member.getId());
+        return entityManager.getReference(Expert.class, member.getId());
     }
 }
