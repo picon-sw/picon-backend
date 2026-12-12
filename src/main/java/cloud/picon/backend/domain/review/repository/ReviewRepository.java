@@ -137,6 +137,13 @@ public class ReviewRepository {
                         rs.getString("service_type"), rs.getString("photo_style_name")));
     }
 
+    public long countByRequesterMemberId(long memberId) {
+        return jdbc.queryForObject("SELECT COUNT(*) " + REVIEW_JOINS + """
+                JOIN `request` q ON q.request_id = p.request_id
+                WHERE q.member_id = :memberId
+                """, Map.of("memberId", memberId), Long.class);
+    }
+
     public long countByExpertId(long expertId) {
         return jdbc.queryForObject("SELECT COUNT(*) " + EXPERT_REVIEWS, Map.of("expertId", expertId), Long.class);
     }
