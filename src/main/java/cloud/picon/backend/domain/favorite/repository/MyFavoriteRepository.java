@@ -31,6 +31,12 @@ public class MyFavoriteRepository {
                     WHERE es.member_id = e.member_id AND es.name = :%s)
             """;
 
+    public long countVisibleByMemberId(long memberId) {
+        var params = new MapSqlParameterSource("memberId", memberId)
+                .addValue("nonWhitespacePattern", ExpertVisibility.NON_WHITESPACE_PATTERN);
+        return jdbc.queryForObject("SELECT COUNT(*) " + VISIBLE_FAVORITES, params, Long.class);
+    }
+
     public record FavoriteRow(long expertId, String nickname, String profileImageKey, String introduction,
                               Integer startingPrice, BigDecimal rating, int reviewCount) {
     }
