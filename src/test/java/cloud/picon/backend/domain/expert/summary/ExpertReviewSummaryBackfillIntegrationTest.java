@@ -4,17 +4,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.time.LocalDateTime;
-import java.util.ArrayDeque;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 @SpringBootTest(properties = {
@@ -25,90 +24,111 @@ import static org.mockito.Mockito.*;
 @ActiveProfiles("test")
 class ExpertReviewSummaryBackfillIntegrationTest {
 
-    private static final LocalDateTime PREVIOUS_UPDATE = LocalDateTime.of(2025, 1, 1, 0, 0);
+    private static final long REQUESTER = 1000;
+    private static final LocalDateTime BASE = LocalDateTime.of(2025, 1, 1, 0, 0);
 
     @Autowired JdbcTemplate jdbc;
     @Autowired ExpertReviewSummaryBackfill backfill;
     @MockitoBean ReviewSummaryService claude;
-    @MockitoBean(name = "reviewSummaryRefreshExecutor") ThreadPoolTaskExecutor executor;
+    @MockitoBean(name = "reviewSummaryRefreshExecutor") ThreadPoolTaskExecutor refreshExecutor;
+    @MockitoBean(name = "reviewSummaryBackfillExecutor") TaskExecutor backfillExecutor;
 
-    private final ArrayDeque<Runnable> jobs = new ArrayDeque<>();
+    private int nextReviewId;
 
     @BeforeEach
     void setUp() {
         for (String table : List.of("review", "reservation", "proposal", "`request`", "expert", "member")) {
             jdbc.execute("DELETE FROM " + table);
         }
+        nextReviewId = 1;
         jdbc.update("""
                 INSERT INTO member(member_id,nickname,created_at,updated_at)
-                VALUES (1,'Expert A',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),(2,'Requester',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
-                       (3,'Expert B',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),(4,'Expert C',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
-                """);
-        jdbc.update("""
-                INSERT INTO expert(member_id, career_years, avg_rating, review_count, review_summary,
-                                   review_summary_count, review_summary_updated_at, created_at, updated_at)
-                VALUES (1,0,4,3,NULL,0,NULL,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
-                       (3,0,4,3,'Existing summary',3,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
-                       (4,0,4,2,NULL,0,NULL,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
-                """, PREVIOUS_UPDATE);
-        jobs.clear();
-        doAnswer(invocation -> {
-            jobs.add(invocation.getArgument(0));
-            return null;
-        }).when(executor).execute(any(Runnable.class));
+                VALUES (?,'Requester',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+                """, REQUESTER);
+        clearInvocations(backfillExecutor);
     }
 
     @Test
-    void requestsSummaryOnlyForExpertsWithoutSummaryAndEnoughReviews() {
-        seedReview(1, 1, "First");
-        seedReview(2, 1, "Second");
-        seedReview(3, 1, "Third");
-        seedReview(4, 3, "Other expert");
-        seedReview(5, 4, "Too few");
-        var expected = List.of("Third", "Second", "First");
-        when(claude.summarize(expected)).thenReturn(new ReviewSummaryResult("ok", "Backfilled summary."));
+    void reachesLaterExpertsWhenEarlierExpertsFail() {
+        for (long id = 1; id <= 35; id++) {
+            seedExpert(id, null, 3);
+        }
+        when(claude.summarize(anyList())).thenAnswer(invocation -> {
+            List<String> bodies = invocation.getArgument(0);
+            long expertId = Long.parseLong(bodies.getFirst().split("-")[0].substring(1));
+            return expertId <= 5
+                    ? new ReviewSummaryResult("fail", "")
+                    : new ReviewSummaryResult("ok", "Summary " + expertId);
+        });
 
         backfill.backfill();
 
-        assertThat(jobs).hasSize(1);
-        jobs.remove().run();
-        verify(claude).summarize(expected);
+        verify(claude, times(35)).summarize(anyList());
+        assertThat(summary(1)).isNull();
+        assertThat(summary(5)).isNull();
+        assertThat(summary(31)).isEqualTo("Summary 31");
+        assertThat(summary(35)).isEqualTo("Summary 35");
+    }
+
+    @Test
+    void skipsExpertsWithSummaryOrTooFewReviews() {
+        seedExpert(1, null, 3);
+        seedExpert(2, "Existing summary", 3);
+        seedExpert(3, null, 2);
+        when(claude.summarize(anyList())).thenReturn(new ReviewSummaryResult("ok", "Backfilled."));
+
+        backfill.backfill();
+
+        verify(claude).summarize(List.of("E1-3", "E1-2", "E1-1"));
         verifyNoMoreInteractions(claude);
-        assertThat(summary(1)).isEqualTo("Backfilled summary.");
-        assertThat(summary(3)).isEqualTo("Existing summary");
-        assertThat(summary(4)).isNull();
+        assertThat(summary(1)).isEqualTo("Backfilled.");
+        assertThat(summary(2)).isEqualTo("Existing summary");
+        assertThat(summary(3)).isNull();
     }
 
     @Test
-    void requestsNothingWhenEveryEligibleExpertHasSummary() {
-        jdbc.update("UPDATE expert SET review_summary = 'Done' WHERE member_id = 1");
+    void startRunsBackfillOnTheBackfillExecutor() {
+        backfill.start();
 
-        backfill.backfill();
-
-        assertThat(jobs).isEmpty();
-        verifyNoInteractions(claude);
+        verify(backfillExecutor).execute(any(Runnable.class));
+        verifyNoInteractions(refreshExecutor);
     }
 
     private String summary(long expertId) {
         return jdbc.queryForObject("SELECT review_summary FROM expert WHERE member_id = ?", String.class, expertId);
     }
 
-    private void seedReview(int id, int expertId, String body) {
+    private void seedExpert(long id, String summary, int reviews) {
+        jdbc.update("""
+                INSERT INTO member(member_id,nickname,created_at,updated_at)
+                VALUES (?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+                """, id, "Expert " + id);
+        jdbc.update("""
+                INSERT INTO expert(member_id, career_years, avg_rating, review_count, review_summary,
+                                   review_summary_count, review_summary_updated_at, created_at, updated_at)
+                VALUES (?,0,4,?,?,0,NULL,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+                """, id, reviews, summary);
+        for (int i = 1; i <= reviews; i++) {
+            seedReview(id, "E" + id + "-" + i);
+        }
+    }
+
+    private void seedReview(long expertId, String body) {
+        int id = nextReviewId++;
         jdbc.update("""
                 INSERT INTO `request` (request_id, member_id, service_type, title, created_at, updated_at)
-                VALUES (?, 2, 'SHOOTING', 'Portrait', ?, ?)
-                """, id, PREVIOUS_UPDATE, PREVIOUS_UPDATE);
+                VALUES (?, ?, 'SHOOTING', 'Portrait', ?, ?)
+                """, id, REQUESTER, BASE, BASE);
         jdbc.update("""
                 INSERT INTO proposal (proposal_id, request_id, member_id, price, created_at, updated_at)
                 VALUES (?, ?, ?, 10000, ?, ?)
-                """, id, id, expertId, PREVIOUS_UPDATE, PREVIOUS_UPDATE);
+                """, id, id, expertId, BASE, BASE);
         jdbc.update("""
                 INSERT INTO reservation (reservation_id, proposal_id, reservation_date, reservation_time,
                                          status, created_at, updated_at)
                 VALUES (?, ?, ?, ?, 'COMPLETED', ?, ?)
-                """, id, id, PREVIOUS_UPDATE.toLocalDate(), PREVIOUS_UPDATE.toLocalTime(),
-                PREVIOUS_UPDATE, PREVIOUS_UPDATE);
-        var time = PREVIOUS_UPDATE.plusSeconds(id);
+                """, id, id, BASE.toLocalDate(), BASE.toLocalTime(), BASE, BASE);
+        var time = BASE.plusSeconds(id);
         jdbc.update("""
                 INSERT INTO review(reservation_id,rating,review_content,created_at,updated_at)
                 VALUES (?,4,?,?,?)

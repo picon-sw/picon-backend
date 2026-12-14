@@ -55,6 +55,21 @@ class ExpertReviewSummaryRefresh {
         submit(expertId, job);
     }
 
+    // 호출한 스레드에서 바로 갱신한다. 같은 작가의 작업이 진행 중이면 그 작업이 다시 확인하게 한다.
+    void refreshNow(long expertId) {
+        PendingRefresh job;
+        synchronized (pending) {
+            var existing = pending.get(expertId);
+            if (existing != null) {
+                existing.changed = true;
+                return;
+            }
+            job = new PendingRefresh();
+            pending.put(expertId, job);
+        }
+        refreshPending(expertId, job);
+    }
+
     private void submit(long expertId, PendingRefresh job) {
         boolean accepted = false;
         try {
