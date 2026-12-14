@@ -1,26 +1,45 @@
 package cloud.picon.backend.domain.contest.service;
 
-import org.hibernate.exception.ConstraintViolationException;
+import cloud.picon.backend.domain.contest.entity.Contest;
+import cloud.picon.backend.domain.contest.entity.ContestEntry;
+import cloud.picon.backend.domain.contest.entity.ContestStatus;
+import cloud.picon.backend.domain.contest.entity.ContestVote;
+import cloud.picon.backend.domain.contest.repository.ContestVoteRepository;
+import cloud.picon.backend.domain.expert.entity.Expert;
+import cloud.picon.backend.domain.member.entity.Member;
+import cloud.picon.backend.domain.member.repository.MemberRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 
-import java.sql.SQLException;
+import java.util.Optional;
 
-import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.*;
 
 class ContestVoteServiceTest {
     @Test
-    void rejectsUnrelatedIntegrityViolations() {
-        assertThat(duplicate(1062, "contest_vote.PRIMARY")).isFalse();
-        assertThat(duplicate(1062, "uk_contest_vote_member_entry_other")).isFalse();
-        assertThat(duplicate(1452, "uk_contest_vote_member_entry")).isFalse();
-        assertThat(duplicate(23505, "PUBLIC.OTHER INDEX PUBLIC.OTHER_INDEX_1")).isFalse();
-        assertThat(duplicate(1062, null)).isFalse();
-        assertThat(ContestVoteService.isDuplicateVote(new DataIntegrityViolationException("other"))).isFalse();
-    }
+    void propagatesUnexpectedIntegrityViolation() {
+        var em = mock(EntityManager.class);
+        var votes = mock(ContestVoteRepository.class);
+        var members = mock(MemberRepository.class);
+        var service = new ContestVoteService(em, votes, members);
+        var entry = mock(ContestEntry.class);
+        var contest = mock(Contest.class);
+        var expert = mock(Expert.class);
+        when(em.find(ContestEntry.class, 1L, LockModeType.PESSIMISTIC_WRITE)).thenReturn(entry);
+        when(entry.getExpert()).thenReturn(expert);
+        when(expert.getId()).thenReturn(2L);
+        when(entry.getContest()).thenReturn(contest);
+        when(contest.getId()).thenReturn(3L);
+        when(em.find(Contest.class, 3L, LockModeType.PESSIMISTIC_READ)).thenReturn(contest);
+        when(contest.getStatus()).thenReturn(ContestStatus.OPEN);
+        when(members.findById(4L)).thenReturn(Optional.of(mock(Member.class)));
+        when(votes.findByEntryIdAndMemberId(1L, 4L)).thenReturn(Optional.empty());
+        var failure = new DataIntegrityViolationException("unexpected constraint");
+        when(votes.saveAndFlush(any(ContestVote.class))).thenThrow(failure);
 
-    private boolean duplicate(int errorCode, String name) {
-        var cause = new ConstraintViolationException("constraint", new SQLException("error", "23000", errorCode), name);
-        return ContestVoteService.isDuplicateVote(new DataIntegrityViolationException("insert", cause));
+        assertThatThrownBy(() -> service.add(1L, 4L)).isSameAs(failure);
     }
 }

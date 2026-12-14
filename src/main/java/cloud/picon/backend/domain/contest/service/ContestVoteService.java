@@ -11,12 +11,8 @@ import cloud.picon.backend.global.apipayload.exception.BusinessException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
-import org.hibernate.exception.ConstraintViolationException;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.util.regex.Pattern;
 
 import static cloud.picon.backend.domain.contest.code.ContestVoteErrorCode.*;
 
@@ -24,10 +20,6 @@ import static cloud.picon.backend.domain.contest.code.ContestVoteErrorCode.*;
 @RequiredArgsConstructor
 @Transactional
 public class ContestVoteService {
-    private static final String UNIQUE_KEY = "uk_contest_vote_member_entry";
-    private static final Pattern H2_INDEX = Pattern.compile(
-            "(?i)PUBLIC\\.UK_CONTEST_VOTE_MEMBER_ENTRY INDEX PUBLIC\\.UK_CONTEST_VOTE_MEMBER_ENTRY_INDEX_[0-9A-F]+");
-
     private final EntityManager em;
     private final ContestVoteRepository votes;
     private final MemberRepository members;
@@ -39,14 +31,10 @@ public class ContestVoteService {
         }
         var member = members.findById(memberId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
-        try {
-            votes.saveAndFlush(new ContestVote(entry, member));
-        } catch (DataIntegrityViolationException exception) {
-            if (isDuplicateVote(exception)) {
-                throw new BusinessException(ALREADY_VOTED);
-            }
-            throw exception;
+        if (votes.findByEntryIdAndMemberId(entryId, memberId).isPresent()) {
+            throw new BusinessException(ALREADY_VOTED);
         }
+        votes.saveAndFlush(new ContestVote(entry, member));
     }
 
     public void remove(long entryId, long memberId) {
@@ -73,20 +61,5 @@ public class ContestVoteService {
     private boolean isOpen(ContestEntry entry) {
         var contest = em.find(Contest.class, entry.getContest().getId(), LockModeType.PESSIMISTIC_READ);
         return contest.getStatus() == ContestStatus.OPEN;
-    }
-
-    static boolean isDuplicateVote(DataIntegrityViolationException exception) {
-        for (Throwable cause = exception.getCause(); cause != null; cause = cause.getCause()) {
-            if (cause instanceof ConstraintViolationException violation && violation.getConstraintName() != null) {
-                String name = violation.getConstraintName();
-                return switch (violation.getErrorCode()) {
-                    case 1062 -> UNIQUE_KEY.equalsIgnoreCase(name)
-                            || ("contest_vote." + UNIQUE_KEY).equalsIgnoreCase(name);
-                    case 23505 -> H2_INDEX.matcher(name).matches();
-                    default -> false;
-                };
-            }
-        }
-        return false;
     }
 }

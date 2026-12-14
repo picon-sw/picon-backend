@@ -78,7 +78,7 @@ class ContestVoteApiIntegrationTest {
     }
 
     @Test
-    void uniqueViolationReturnsConflictAndRollsBack() throws Exception {
+    void duplicateVoteReturnsConflictAndPreservesOriginalVote() throws Exception {
         ok(request(true, entryId, voter));
         long original = voteId();
         request(true, entryId, voter).andExpect(status().isConflict())
@@ -114,6 +114,7 @@ class ContestVoteApiIntegrationTest {
     void nonOpenProtectsExistingVoteButAllowsMissingCancellation(ContestStatus state) throws Exception {
         ok(request(true, entryId, voter));
         changeStatus(state);
+        forbidden(request(true, entryId, voter));
         forbidden(request(true, entryId, other));
         ok(request(false, entryId, other));
         forbidden(request(false, entryId, voter));
