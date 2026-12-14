@@ -9,6 +9,8 @@ spring:
       ddl-auto: create-drop
 
 app:
+  contest:
+    scheduling-enabled: false
   jwt:
     secret: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   kakao:
