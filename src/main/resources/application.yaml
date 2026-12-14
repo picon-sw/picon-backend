@@ -31,6 +31,7 @@ app:
       read-timeout: 30s
       prompt: ${CLAUDE_REVIEW_SUMMARY_PROMPT:classpath:prompts/review-summary.txt}
       refresh-enabled: ${CLAUDE_REVIEW_SUMMARY_REFRESH_ENABLED:false}
+      backfill-enabled: ${CLAUDE_REVIEW_SUMMARY_BACKFILL_ENABLED:false}
     request-draft:
       base-url: https://api.anthropic.com
       api-key: ${ANTHROPIC_API_KEY:}

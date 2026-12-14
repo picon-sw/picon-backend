@@ -19,7 +19,7 @@ import java.util.concurrent.RejectedExecutionException;
 @ConditionalOnProperty(name = "app.claude.review-summary.refresh-enabled", havingValue = "true")
 class ExpertReviewSummaryRefresh {
 
-    private static final int MIN_REVIEWS = 3;
+    static final int MIN_REVIEWS = 3;
     private static final int MAX_PASSES_PER_TASK = 2;
 
     private final ReviewSummaryService claude;
