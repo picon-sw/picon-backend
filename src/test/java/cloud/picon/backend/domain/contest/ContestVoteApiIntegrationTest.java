@@ -116,6 +116,31 @@ class ContestVoteApiIntegrationTest {
     }
 
     @Test
+    void ownershipStaysIndependentOfVotingAndCancellation() throws Exception {
+        authorCards(false);
+        forbidden(request(true, entryId, author));
+        ok(request(true, secondId, author));
+        authorCards(true);
+        ok(request(false, secondId, author));
+        authorCards(false);
+    }
+
+    private void authorCards(boolean voted) throws Exception {
+        int votes = voted ? 1 : 0;
+        mvc.perform(get("/api/contests/{contestId}/entries", contestId).header("Authorization", bearer(author)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.totalVoteCount").value(votes))
+                .andExpect(jsonPath("$.result.content[0].entryId").value(secondId))
+                .andExpect(jsonPath("$.result.content[0].isMine").value(false))
+                .andExpect(jsonPath("$.result.content[0].voted").value(voted))
+                .andExpect(jsonPath("$.result.content[0].voteCount").value(votes))
+                .andExpect(jsonPath("$.result.content[1].entryId").value(entryId))
+                .andExpect(jsonPath("$.result.content[1].isMine").value(true))
+                .andExpect(jsonPath("$.result.content[1].voted").value(false))
+                .andExpect(jsonPath("$.result.content[1].voteCount").value(0));
+    }
+
+    @Test
     void rejectsOwnEntry() throws Exception {
         forbidden(request(true, entryId, author));
         assertThat(total()).isZero();
