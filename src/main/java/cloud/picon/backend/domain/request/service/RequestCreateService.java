@@ -21,6 +21,10 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -59,17 +63,44 @@ public class RequestCreateService {
         if (experts.findAvailableExpertIds(expertIds, request.serviceType().specialty()).size() != expertIds.size()) {
             throw new BusinessException(ExpertErrorCode.EXPERT_NOT_FOUND);
         }
-        for (String key : imageKeys) {
-            if (!objectReader.exists(key)) {
-                throw new BusinessException(RequestErrorCode.IMAGE_NOT_FOUND);
-            }
-        }
+
+        requireUploaded(imageKeys);
 
         try {
             return new RequestCreateResponse(writer.save(memberId, request));
         } catch (DataIntegrityViolationException e) {
             // 같은 사진 키로 동시에 등록한 경우처럼 확인 뒤에 생긴 제약 위반
             throw invalid();
+        }
+    }
+
+    // 사진마다 S3 확인을 동시에 보내 가장 늦은 응답만큼만 기다린다. 결과는 요청 순서대로 판단한다.
+    private void requireUploaded(List<String> keys) {
+        if (keys.isEmpty()) {
+            return;
+        }
+        List<Future<Boolean>> checks;
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            checks = keys.stream().map(key -> executor.submit(() -> objectReader.exists(key))).toList();
+        } // close()가 모든 확인이 끝날 때까지 기다림
+        for (Future<Boolean> check : checks) {
+            if (!uploaded(check)) {
+                throw new BusinessException(RequestErrorCode.IMAGE_NOT_FOUND);
+            }
+        }
+    }
+
+    private static boolean uploaded(Future<Boolean> check) {
+        try {
+            return check.get();
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new IllegalStateException("Unable to check object");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Unable to check object");
         }
     }
 
