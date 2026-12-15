@@ -63,6 +63,10 @@ public class Member extends BaseTimeEntity {
         return member;
     }
 
+    public void changeProfileImage(String imageKey) {
+        this.profileImage = imageKey;
+    }
+
     public boolean isOnboarded() {
         return onboardedAt != null;
     }

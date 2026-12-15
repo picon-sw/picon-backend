@@ -19,6 +19,7 @@ public class MemberService {
 
     private final MemberRepository memberRepository;
     private final MemberMoodRepository memberMoodRepository;
+    private final ProfileImageUploadService profileImages;
 
     @Transactional
     public void completeOnboarding(Long memberId, OnboardingRequest request) {
@@ -29,6 +30,10 @@ public class MemberService {
             throw new BusinessException(ErrorCode.INVALID_STATUS);
         }
 
+        if (request.profileImageKey() != null) {
+            profileImages.validateUploadedKey(memberId, request.profileImageKey());
+            member.changeProfileImage(request.profileImageKey());
+        }
         member.completeOnboarding(request.nickname().strip(), request.birth(), request.gender(),
                 request.phoneNumber(), request.serviceType(), request.marketingAgreed(), LocalDateTime.now());
         memberMoodRepository.saveAll(request.moods().stream()
