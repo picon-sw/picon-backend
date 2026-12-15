@@ -1,6 +1,7 @@
 package cloud.picon.backend.domain.request.dto;
 
 import cloud.picon.backend.domain.request.entity.enums.RequestImageType;
+import cloud.picon.backend.global.s3.ImageUploadPolicy;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -20,6 +21,6 @@ public record RequestImageUploadUrlRequest(
             @Schema(description = "image/jpeg, image/png, image/webp 중 하나")
             @NotNull String contentType,
             @Schema(description = "파일 크기(바이트), 최대 10MB(10,485,760)")
-            @NotNull @Min(1) @Max(10_485_760) Long fileSize) {
+            @NotNull @Min(1) @Max(ImageUploadPolicy.MAX_BYTES) Long fileSize) {
     }
 }

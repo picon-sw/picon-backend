@@ -13,8 +13,9 @@ import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
+
+import static cloud.picon.backend.global.s3.ImageUploadPolicy.EXTENSIONS;
 
 @Service
 @RequiredArgsConstructor
@@ -22,12 +23,6 @@ public class RequestImageUploadService {
 
     static final int MAX_REFERENCE_IMAGES = 1;
     static final int MAX_TO_EDIT_IMAGES = 30;
-
-    // 허용 형식과 저장할 확장자
-    private static final Map<String, String> EXTENSIONS = Map.of(
-            "image/jpeg", "jpg",
-            "image/png", "png",
-            "image/webp", "webp");
 
     private final S3UploadUrlProvider uploadUrlProvider;
     private final S3Properties properties;
