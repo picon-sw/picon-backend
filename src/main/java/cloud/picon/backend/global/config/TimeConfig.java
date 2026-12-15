@@ -1,14 +1,16 @@
-package cloud.picon.backend.domain.contest.config;
+package cloud.picon.backend.global.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 
 import java.time.Clock;
 
 @Configuration(proxyBeanMethods = false)
-public class ContestTimeConfig {
+public class TimeConfig {
     @Bean
-    Clock contestClock() {
+    @Primary
+    Clock applicationClock() {
         return Clock.systemUTC();
     }
 }

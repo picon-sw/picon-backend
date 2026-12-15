@@ -9,13 +9,16 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
+import org.springframework.scheduling.config.CronTask;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
+import org.springframework.scheduling.support.SimpleTriggerContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.convention.TestBean;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,14 +29,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 })
 @ActiveProfiles("test")
 class ContestStatusSchedulerIntegrationTest {
+    @TestBean(name = "applicationClock", enforceOverride = true)
+    Clock fixedClock;
+
+    static Clock fixedClock() {
+        return Clock.fixed(Instant.parse("2026-12-15T15:00:00Z"), ZoneOffset.UTC);
+    }
+
     @TestConfiguration
     static class Fixtures {
-        @Bean
-        @Primary
-        Clock fixedClock() {
-            return Clock.fixed(Instant.parse("2026-12-15T15:00:00Z"), ZoneOffset.UTC);
-        }
-
         @Bean
         ApplicationRunner beforeReady(ContestRepository contests) {
             return args -> {
@@ -47,7 +51,15 @@ class ContestStatusSchedulerIntegrationTest {
     void readyEventRecoversMissedRoundAndRegistersPeriodicTask(
             @Autowired ContestRepository contests, @Autowired ScheduledTaskHolder tasks) {
         assertThat(contests.findAll()).extracting(Contest::getStatus).containsExactly(ContestStatus.CLOSED);
-        assertThat(tasks.getScheduledTasks()).anyMatch(task ->
-                task.toString().contains("ContestStatusScheduler.synchronize"));
+        assertThat(tasks.getScheduledTasks())
+                .filteredOn(task -> task.toString().contains("ContestStatusScheduler.synchronize"))
+                .singleElement().satisfies(task -> {
+                    CronTask cron = (CronTask) task.getTask();
+                    assertThat(cron.getExpression()).isEqualTo("0 0 0 * * *");
+                    assertThat(ZoneId.systemDefault().normalized()).isEqualTo(ZoneOffset.UTC);
+                    var context = new SimpleTriggerContext(fixedClock);
+                    assertThat(cron.getTrigger().nextExecution(context))
+                            .isEqualTo(Instant.parse("2026-12-16T15:00:00Z"));
+                });
     }
 }

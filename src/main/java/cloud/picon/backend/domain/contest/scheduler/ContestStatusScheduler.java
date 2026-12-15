@@ -9,8 +9,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import java.util.concurrent.TimeUnit;
-
 @Component
 @EnableScheduling
 @ConditionalOnProperty(name = "app.contest.scheduling-enabled", havingValue = "true", matchIfMissing = true)
@@ -19,7 +17,7 @@ public class ContestStatusScheduler {
     private final ContestStatusTransitionService transitions;
 
     @EventListener(ApplicationReadyEvent.class)
-    @Scheduled(initialDelay = 1, fixedRate = 1, timeUnit = TimeUnit.MINUTES)
+    @Scheduled(cron = "0 0 0 * * *", zone = "Asia/Seoul")
     public void synchronize() {
         transitions.synchronize();
     }
