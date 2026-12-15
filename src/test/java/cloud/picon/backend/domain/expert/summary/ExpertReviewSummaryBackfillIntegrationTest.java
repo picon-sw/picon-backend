@@ -49,25 +49,30 @@ class ExpertReviewSummaryBackfillIntegrationTest {
     }
 
     @Test
-    void reachesLaterExpertsWhenEarlierExpertsFail() {
-        for (long id = 1; id <= 35; id++) {
+    void reachesLaterExpertsAcrossPagesWhenEarlierExpertsFail() {
+        for (long id = 1; id <= 105; id++) {
             seedExpert(id, null, 3);
         }
         when(claude.summarize(anyList())).thenAnswer(invocation -> {
             List<String> bodies = invocation.getArgument(0);
             long expertId = Long.parseLong(bodies.getFirst().split("-")[0].substring(1));
-            return expertId <= 5
+            if (expertId <= 5) {
+                throw new ReviewSummaryException(ReviewSummaryException.Kind.TIMEOUT, "Test timeout");
+            }
+            return expertId <= 10
                     ? new ReviewSummaryResult("fail", "")
                     : new ReviewSummaryResult("ok", "Summary " + expertId);
         });
 
         backfill.backfill();
 
-        verify(claude, times(35)).summarize(anyList());
+        verify(claude, times(105)).summarize(anyList());
         assertThat(summary(1)).isNull();
-        assertThat(summary(5)).isNull();
-        assertThat(summary(31)).isEqualTo("Summary 31");
-        assertThat(summary(35)).isEqualTo("Summary 35");
+        assertThat(summary(10)).isNull();
+        assertThat(summary(11)).isEqualTo("Summary 11");
+        assertThat(summary(100)).isEqualTo("Summary 100");
+        assertThat(summary(101)).isEqualTo("Summary 101");
+        assertThat(summary(105)).isEqualTo("Summary 105");
     }
 
     @Test
