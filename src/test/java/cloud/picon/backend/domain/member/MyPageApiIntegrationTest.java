@@ -18,6 +18,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
@@ -26,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -149,19 +151,42 @@ class MyPageApiIntegrationTest {
     }
 
     @Test
+    void checksImageOutsideTransactionAndSkipsHeadForCompletedMember() throws Exception {
+        when(objects.exists(KEY)).thenAnswer(invocation -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return true;
+        });
+        onboard(withImage(KEY)).andExpect(status().isOk());
+        onboard(withImage(KEY)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATUS"));
+        verify(objects).exists(KEY);
+    }
+
+    @Test
+    void completedDuringFailedHeadTakesPriorityOverImageError() throws Exception {
+        when(objects.exists(KEY)).thenAnswer(invocation -> {
+            jdbc.update("UPDATE member SET onboarded_at = CURRENT_TIMESTAMP WHERE member_id = 1");
+            return false;
+        });
+        onboard(withImage(KEY)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INVALID_STATUS"));
+    }
+
+    @Test
     void concurrentOnboardingCompletesOnce() throws Exception {
-        when(objects.exists(KEY)).thenReturn(true);
+        var barrier = new java.util.concurrent.CyclicBarrier(2);
+        when(objects.exists(KEY)).thenAnswer(invocation -> {
+            barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            return true;
+        });
         try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
-            var barrier = new java.util.concurrent.CyclicBarrier(2);
-            java.util.concurrent.Callable<Integer> submit = () -> {
-                barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
-                return onboard(withImage(KEY)).andReturn().getResponse().getStatus();
-            };
+            java.util.concurrent.Callable<Integer> submit = () ->
+                    onboard(withImage(KEY)).andReturn().getResponse().getStatus();
             var first = executor.submit(submit);
             var second = executor.submit(submit);
             assertThat(List.of(first.get(), second.get())).containsExactlyInAnyOrder(200, 409);
         }
-        verify(objects).exists(KEY);
+        verify(objects, times(2)).exists(KEY);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM member_mood", Integer.class)).isEqualTo(2);
     }
 
@@ -173,6 +198,8 @@ class MyPageApiIntegrationTest {
             mvc.perform(request.header("Authorization", "Bearer invalid")).andExpect(status().isUnauthorized());
         }
         upload(PHOTO, 999).andExpect(status().isUnauthorized());
+        mvc.perform(put(ONBOARD).header("Authorization", "Bearer " + jwt.createAccessToken(999L))
+                .contentType("application/json").content(withImage("invalid"))).andExpect(status().isUnauthorized());
         mvc.perform(put(ONBOARD).header("Authorization", "Bearer " + jwt.createAccessToken(999L))
                 .contentType("application/json").content(FORM)).andExpect(status().isUnauthorized());
         verifyNoInteractions(uploads, objects);
