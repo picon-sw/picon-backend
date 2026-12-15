@@ -29,7 +29,8 @@ public class ContestEntryService {
                 .orElseThrow(() -> new BusinessException(ContestErrorCode.CONTEST_NOT_FOUND));
         var items = repository.find(contestId, category, sort, page, size, memberId).stream()
                 .map(row -> new ContestEntryPageResponse.Item(row.entryId(), row.title(),
-                        imageUrlProvider.getImageUrl(row.imageKey()), row.authorName(), row.voteCount(), row.voted()))
+                        imageUrlProvider.getImageUrl(row.imageKey()), row.authorName(),
+                        row.voteCount(), row.voted(), row.isMine()))
                 .toList();
         var pagination = PageResponse.of(items, page, size, totals.totalElements());
         return new ContestEntryPageResponse(items, page, size, totals.totalElements(), pagination.totalPages(),

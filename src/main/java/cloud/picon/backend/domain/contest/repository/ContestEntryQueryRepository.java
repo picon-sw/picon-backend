@@ -18,7 +18,7 @@ public class ContestEntryQueryRepository {
     public record Totals(long totalElements, long totalVoteCount) {}
 
     public record EntryRow(long entryId, String title, String imageKey, String authorName,
-                           long voteCount, boolean voted) {}
+                           long voteCount, boolean voted, boolean isMine) {}
 
     public Optional<Totals> totals(long contestId, ContestCategory category) {
         // 회차가 없으면 행이 없고, 출품작만 없으면 두 집계가 모두 0이다.
@@ -44,7 +44,8 @@ public class ContestEntryQueryRepository {
         String sql = """
                 SELECT e.entry_id, e.title, e.image_key, m.nickname,
                        COUNT(v.vote_id) AS vote_count,
-                       MAX(CASE WHEN v.member_id = :memberId THEN 1 ELSE 0 END) AS voted
+                       MAX(CASE WHEN v.member_id = :memberId THEN 1 ELSE 0 END) AS voted,
+                       MAX(CASE WHEN e.expert_id = :memberId THEN 1 ELSE 0 END) AS is_mine
                   FROM contest_entry e
                   JOIN expert x ON x.member_id = e.expert_id
                   JOIN member m ON m.member_id = x.member_id
@@ -58,7 +59,7 @@ public class ContestEntryQueryRepository {
                 .addValue("size", size).addValue("offset", (long) page * size);
         return jdbc.query(sql, values, (rs, i) -> new EntryRow(rs.getLong("entry_id"),
                 rs.getString("title"), rs.getString("image_key"), rs.getString("nickname"),
-                rs.getLong("vote_count"), rs.getBoolean("voted")));
+                rs.getLong("vote_count"), rs.getBoolean("voted"), rs.getBoolean("is_mine")));
     }
 
     private String categoryFilter(ContestCategory category) {

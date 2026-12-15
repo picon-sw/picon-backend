@@ -1,5 +1,6 @@
 package cloud.picon.backend.domain.contest.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.util.List;
@@ -16,6 +17,10 @@ public record ContestEntryPageResponse(
             @Schema(description = "출품 전문가의 회원 닉네임", nullable = true, types = {"string", "null"})
             String authorName,
             long voteCount,
-            @Schema(description = "로그인 회원의 해당 작품 투표 여부") boolean voted
+            @Schema(description = "로그인 회원의 해당 작품 투표 여부") boolean voted,
+            @JsonProperty("isMine")
+            @Schema(description = "로그인 회원 본인의 출품작 여부", requiredMode = Schema.RequiredMode.REQUIRED,
+                    examples = {"true", "false"})
+            boolean isMine
     ) {}
 }

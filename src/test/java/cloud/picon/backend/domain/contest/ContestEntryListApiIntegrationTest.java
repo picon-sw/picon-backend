@@ -58,6 +58,46 @@ class ContestEntryListApiIntegrationTest {
     }
 
     @Test
+    void ownershipDependsOnViewerEvenWithIdenticalNames() throws Exception {
+        var mine = entry(contest, SHOOTING, "Same", 1);
+        var theirs = entry(contest, EDITING, "Same", 2);
+        var owner = mine.getExpert().getId();
+        var other = theirs.getExpert().getId();
+
+        listAs(owner)
+                .andExpect(jsonPath("$.result.content[*].authorName", contains("Author Same", "Author Same")))
+                .andExpect(jsonPath("$.result.content[0].entryId").value(theirs.getId()))
+                .andExpect(jsonPath("$.result.content[1].entryId").value(mine.getId()))
+                .andExpect(jsonPath("$.result.content[*].isMine", contains(false, true)))
+                .andExpect(jsonPath("$.result.content[*].voted", contains(false, false)))
+                .andExpect(jsonPath("$.result.content[0].isMine").isBoolean())
+                .andExpect(jsonPath("$.result.content[1].isMine").isBoolean())
+                .andExpect(jsonPath("$.result.content[*].mine").doesNotHaveJsonPath());
+        listAs(other).andExpect(jsonPath("$.result.content[*].isMine", contains(true, false)));
+        list("").andExpect(jsonPath("$.result.content[*].isMine", contains(false, false)));
+    }
+
+    @Test
+    void ownershipSurvivesMissingNicknameAndRoundStatusChanges() throws Exception {
+        var owner = entry(contest, EDITING, "Anonymous", 1).getExpert().getId();
+        jdbc.update("UPDATE member SET nickname = NULL WHERE member_id = ?", owner);
+        for (var state : ContestStatus.values()) {
+            jdbc.update("UPDATE contest SET status = ? WHERE contest_id = ?", state.name(), contest.getId());
+            listAs(owner)
+                    .andExpect(jsonPath("$.result.content[0].authorName").hasJsonPath())
+                    .andExpect(jsonPath("$.result.content[0].authorName").value(org.hamcrest.Matchers.nullValue()))
+                    .andExpect(jsonPath("$.result.content[0].isMine").value(true));
+            list("").andExpect(jsonPath("$.result.content[0].isMine").value(false));
+        }
+    }
+
+    private ResultActions listAs(long memberId) throws Exception {
+        return mvc.perform(get(PATH, contest.getId())
+                        .header("Authorization", "Bearer " + jwt.createAccessToken(memberId)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void filtersCardsButCountsVotesAcrossBothCategoriesOnlyInThisRound() throws Exception {
         var a = entry(contest, SHOOTING, "A", 1);
         var b = entry(contest, SHOOTING, "B", 2);
@@ -74,6 +114,7 @@ class ContestEntryListApiIntegrationTest {
                 .andExpect(jsonPath("$.result.content[*].title", contains("A", "B")))
                 .andExpect(jsonPath("$.result.content[*].voteCount", contains(2, 1)))
                 .andExpect(jsonPath("$.result.content[*].voted", contains(true, false)))
+                .andExpect(jsonPath("$.result.content[*].isMine", contains(false, false)))
                 .andExpect(jsonPath("$.result.content[0].entryId").value(a.getId()))
                 .andExpect(jsonPath("$.result.content[0].authorName").value("Author A"))
                 .andExpect(jsonPath("$.result.content[0].imageUrl").value("https://example.invalid/contest/A.jpg"))
@@ -174,7 +215,10 @@ class ContestEntryListApiIntegrationTest {
                 "totalPages", "totalElements", "totalVoteCount");
         var item = doc.at(fields.at("/content/items/$ref").asString().substring(1));
         assertThat(item.path("properties").propertyNames()).containsExactlyInAnyOrder(
-                "entryId", "title", "imageUrl", "authorName", "voteCount", "voted");
+                "entryId", "title", "imageUrl", "authorName", "voteCount", "voted", "isMine");
+        assertThat(item.at("/properties/isMine/type").asString()).isEqualTo("boolean");
+        assertThat(item.at("/properties/isMine/description").asString()).contains("로그인 회원 본인");
+        assertThat(item.path("required").toString()).contains("\"isMine\"");
     }
 
     private ResultActions list(String query) throws Exception {
