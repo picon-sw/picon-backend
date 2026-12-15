@@ -19,7 +19,7 @@ import java.util.concurrent.RejectedExecutionException;
 @ConditionalOnProperty(name = "app.claude.review-summary.refresh-enabled", havingValue = "true")
 class ExpertReviewSummaryRefresh {
 
-    private static final int MIN_REVIEWS = 3;
+    static final int MIN_REVIEWS = 3;
     private static final int MAX_PASSES_PER_TASK = 2;
 
     private final ReviewSummaryService claude;
@@ -29,6 +29,10 @@ class ExpertReviewSummaryRefresh {
 
     private static final class PendingRefresh {
         private boolean changed;
+        // 실행 중이거나 실행기에 접수된 작업이다. 접수 결과가 나오기 전에는 false다.
+        private boolean accepted;
+        // 접수 시도 번호. 앞선 시도의 결과가 늦게 도착해 최신 상태를 덮어쓰지 않게 한다.
+        private int submissions;
         private List<ReviewBody> lastAttempt = List.of();
     }
 
@@ -55,7 +59,39 @@ class ExpertReviewSummaryRefresh {
         submit(expertId, job);
     }
 
+    // 호출한 스레드에서 바로 갱신한다. 접수된 작업이 있으면 그 작업이 다시 확인하게 하고,
+    // 접수 결과를 기다리는 작업이 있으면 결과를 보고 거절됐을 때 직접 실행한다.
+    void refreshNow(long expertId) {
+        PendingRefresh job;
+        synchronized (pending) {
+            while (true) {
+                var existing = pending.get(expertId);
+                if (existing == null) {
+                    break;
+                }
+                if (existing.accepted) {
+                    existing.changed = true;
+                    return;
+                }
+                try {
+                    pending.wait();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+            job = new PendingRefresh();
+            job.accepted = true;
+            pending.put(expertId, job);
+        }
+        refreshPending(expertId, job);
+    }
+
     private void submit(long expertId, PendingRefresh job) {
+        int attempt;
+        synchronized (pending) {
+            attempt = ++job.submissions;
+        }
         boolean accepted = false;
         try {
             executor.execute(() -> refreshPending(expertId, job));
@@ -63,10 +99,15 @@ class ExpertReviewSummaryRefresh {
         } catch (RejectedExecutionException e) {
             log.warn("Review summary queue rejected expertId={}", expertId);
         } finally {
-            if (!accepted) {
-                synchronized (pending) {
-                    pending.remove(expertId, job);
+            synchronized (pending) {
+                if (job.submissions == attempt) {
+                    if (accepted) {
+                        job.accepted = true;
+                    } else {
+                        pending.remove(expertId, job);
+                    }
                 }
+                pending.notifyAll();
             }
         }
     }
@@ -97,6 +138,7 @@ class ExpertReviewSummaryRefresh {
                 pending.remove(expertId, job);
                 return;
             }
+            job.accepted = false;
         }
         // Yield the worker before processing further committed registrations.
         submit(expertId, job);
