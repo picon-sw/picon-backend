@@ -1,9 +1,12 @@
 package cloud.picon.backend.domain.contest;
 
 import cloud.picon.backend.domain.contest.entity.*;
+import cloud.picon.backend.domain.contest.service.ContestStatusTransitionService;
+import cloud.picon.backend.domain.contest.service.ContestVoteService;
 import cloud.picon.backend.domain.expert.entity.Expert;
 import cloud.picon.backend.domain.member.entity.Member;
 import cloud.picon.backend.global.jwt.JwtProvider;
+import cloud.picon.backend.global.s3.S3ImageUrlProvider;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,11 +17,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -28,6 +34,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -43,16 +50,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ContestVoteApiIntegrationTest {
     private static final String PATH = "/api/contest-entries/{entryId}/vote";
     private static final AtomicLong KAKAO_ID = new AtomicLong(109000);
+    @MockitoBean Clock clock;
     @Autowired MockMvc mvc;
     @Autowired JwtProvider jwt;
     @Autowired EntityManager em;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
+    @Autowired ContestStatusTransitionService transitions;
+    @Autowired ContestVoteService voting;
+    @MockitoBean S3ImageUrlProvider images;
     private long contestId, entryId, secondId, author, voter, other;
 
     // 각 요청은 독립된 트랜잭션에서 커밋되므로 테스트마다 새 회차와 회원을 준비한다.
     @BeforeEach
     void setup() {
+        at("2020-01-05T00:00:00Z");
         tx.executeWithoutResult(ignored -> {
             var start = LocalDate.of(2020, 1, 1);
             var contest = new Contest("Winter", "Snow", start, start.plusDays(10), null, ContestStatus.OPEN);
@@ -114,6 +126,9 @@ class ContestVoteApiIntegrationTest {
     void nonOpenProtectsExistingVoteButAllowsMissingCancellation(ContestStatus state) throws Exception {
         ok(request(true, entryId, voter));
         changeStatus(state);
+        if (state == ContestStatus.UPCOMING) {
+            at("2019-12-31T14:59:59Z");
+        }
         forbidden(request(true, entryId, voter));
         forbidden(request(true, entryId, other));
         ok(request(false, entryId, other));
@@ -178,12 +193,140 @@ class ContestVoteApiIntegrationTest {
     }
 
     @Test
+    void acceptsOnlyFromStartThroughLastInstantAndPreservesVotesAfterClosing() throws Exception {
+        jdbc.update("UPDATE contest SET start_date=?, end_date=? WHERE contest_id=?",
+                LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 15), contestId);
+        when(images.getImageUrl("contest/snow.jpg")).thenReturn("https://example.invalid/snow.jpg");
+        at("2026-11-30T14:59:59.999999999Z");
+        forbidden(request(true, entryId, voter));
+        changeStatus(ContestStatus.UPCOMING);
+        current("UPCOMING");
+        cards(0, false);
+        at("2026-11-30T15:00:00Z");
+        current("OPEN");
+        cards(0, false);
+        ok(request(true, entryId, voter));
+        cards(1, true);
+        ok(request(false, entryId, voter));
+        cards(0, false);
+        at("2026-12-14T15:00:00Z");
+        ok(request(true, entryId, voter));
+        at("2026-12-15T14:59:59.999Z");
+        ok(request(false, entryId, voter));
+        transitions.synchronize();
+        assertThat(storedStatus()).isEqualTo("OPEN");
+        at("2026-12-15T14:59:59.999999999Z");
+        ok(request(true, entryId, voter));
+        cards(1, true);
+
+        at("2026-12-15T15:00:00Z");
+        current("CLOSED");
+        forbidden(request(true, entryId, other));
+        forbidden(request(true, entryId, voter));
+        forbidden(request(false, entryId, voter))
+                .andExpect(jsonPath("$.message").value("투표를 취소할 수 없습니다."));
+        ok(request(false, entryId, other));
+        cards(1, true);
+        transitions.synchronize();
+        assertThat(storedStatus()).isEqualTo("CLOSED");
+        cards(1, true);
+    }
+
+    private void current(String status) throws Exception {
+        mvc.perform(get("/api/contests/current").header("Authorization", bearer(voter)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.contestId").value(contestId))
+                .andExpect(jsonPath("$.result.status").value(status));
+    }
+
+    private void cards(int votes, boolean voted) throws Exception {
+        mvc.perform(get("/api/contests/{contestId}/entries", contestId).header("Authorization", bearer(voter)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.totalElements").value(2))
+                .andExpect(jsonPath("$.result.totalVoteCount").value(votes))
+                .andExpect(jsonPath("$.result.content[?(@.entryId == " + entryId + ")].voteCount")
+                        .value(org.hamcrest.Matchers.contains(votes)))
+                .andExpect(jsonPath("$.result.content[?(@.entryId == " + entryId + ")].voted")
+                        .value(org.hamcrest.Matchers.contains(voted)))
+                .andExpect(jsonPath("$.result.content[0].imageUrl").value("https://example.invalid/snow.jpg"));
+    }
+
+    private String storedStatus() {
+        return jdbc.queryForObject("SELECT status FROM contest WHERE contest_id=?", String.class, contestId);
+    }
+
+    @Test
+    void concurrentSynchronizationsChangeEachRoundOnce() throws Exception {
+        changeStatus(ContestStatus.UPCOMING);
+        transitions.synchronize();
+        changeStatus(ContestStatus.UPCOMING);
+        assertThat(race(transitions::synchronize, transitions::synchronize)).containsExactlyInAnyOrder(0, 1);
+        assertThat(storedStatus()).isEqualTo("OPEN");
+    }
+
+    @Test
+    void closingAndRequestsPreserveTheExistingVote() throws Exception {
+        ok(request(true, entryId, voter));
+        at("2020-01-11T15:00:00Z");
+        changeStatus(ContestStatus.UPCOMING);
+        forbidden(request(true, secondId, voter));
+        assertThat(race(transitions::synchronize, () -> code(false)).get(1)).isEqualTo(403);
+        assertThat(storedStatus()).isEqualTo("CLOSED");
+        changeStatus(ContestStatus.OPEN);
+        assertThat(race(transitions::synchronize, () -> code(true)).get(1)).isEqualTo(403);
+        assertThat(storedStatus()).isEqualTo("CLOSED");
+        assertThat(total()).isOne();
+    }
+
+    @Test
+    void crossingMidnightWhileWaitingForContestLockRejectsVote() throws Exception {
+        at("2020-01-11T14:59:59.999Z");
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var pending = tx.execute(ignored -> {
+                jdbc.queryForObject("SELECT contest_id FROM contest WHERE contest_id=? FOR UPDATE",
+                        Long.class, contestId);
+                var result = executor.submit(() -> code(true));
+                // Move the clock only when the second connection is waiting on our contest row.
+                boolean mysql = this instanceof MySqlContestVoteApiIntegrationTest;
+                var waiting = mysql
+                        ? "SELECT COUNT(*) FROM information_schema.processlist WHERE id <> CONNECTION_ID() "
+                            + "AND info LIKE '%from contest %' AND info LIKE '%for share%'"
+                        : "SELECT COUNT(*) FROM information_schema.sessions WHERE blocker_id IS NOT NULL";
+                org.awaitility.Awaitility.await().atMost(5, TimeUnit.SECONDS)
+                        .until(() -> jdbc.queryForObject(waiting, Integer.class) > 0);
+                at("2020-01-11T15:00:00Z");
+                return result;
+            });
+            assertThat(pending.get(10, TimeUnit.SECONDS)).isEqualTo(403);
+            assertThat(total()).isZero();
+        }
+    }
+
+    @Test
+    void validationBeforeMidnightAllowsCommitAfterMidnight() {
+        at("2020-01-11T14:59:59.999Z");
+        tx.executeWithoutResult(ignored -> {
+            voting.add(entryId, voter);
+            at("2020-01-11T15:00:00Z");
+        });
+        assertThat(count(entryId, voter)).isOne();
+    }
+
+    @Test
+    void concurrentDifferentMembersBothVote() throws Exception {
+        assertThat(race(() -> code(true), () -> request(true, entryId, other)
+                .andReturn().getResponse().getStatus())).containsExactly(200, 200);
+        assertThat(total()).isEqualTo(2);
+    }
+
+    @Test
     void documentsPathJwtAndErrorContracts() throws Exception {
         var response = mvc.perform(get("/api/v3/api-docs").with(httpBasic("swagger-test", "swagger-test")))
                 .andExpect(status().isOk()).andReturn().getResponse();
         var path = new JsonMapper().readTree(response.getContentAsByteArray()).path("paths").path(PATH);
         for (String method : List.of("post", "delete")) {
             var op = path.path(method);
+            assertThat(op.path("description").asString()).contains("KST", "CLOSED", "다음 날 00:00");
             assertThat(op.at("/security/0/bearerAuth").isArray()).isTrue();
             assertThat(op.path("parameters").size()).isOne();
             assertThat(op.at("/parameters/0/name").asString()).isEqualTo("entryId");
@@ -219,6 +362,10 @@ class ContestVoteApiIntegrationTest {
         }
     }
 
+    private void at(String instant) {
+        when(clock.instant()).thenReturn(Instant.parse(instant));
+    }
+
     private int code(boolean add) throws Exception {
         return request(add, entryId, voter).andReturn().getResponse().getStatus();
     }
@@ -238,8 +385,8 @@ class ContestVoteApiIntegrationTest {
                 .andExpect(jsonPath("$.result").doesNotHaveJsonPath());
     }
 
-    private void forbidden(ResultActions result) throws Exception {
-        result.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("VOTE_NOT_ALLOWED"));
+    private ResultActions forbidden(ResultActions result) throws Exception {
+        return result.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("VOTE_NOT_ALLOWED"));
     }
 
     private long member() {

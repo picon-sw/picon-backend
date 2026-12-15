@@ -23,6 +23,7 @@ public class ContestVoteService {
     private final EntityManager em;
     private final ContestVoteRepository votes;
     private final MemberRepository members;
+    private final ContestPeriodPolicy period;
 
     public void add(long entryId, long memberId) {
         var entry = lockEntry(entryId);
@@ -60,6 +61,7 @@ public class ContestVoteService {
 
     private boolean isOpen(ContestEntry entry) {
         var contest = em.find(Contest.class, entry.getContest().getId(), LockModeType.PESSIMISTIC_READ);
-        return contest.getStatus() == ContestStatus.OPEN;
+        var today = period.dateAt(period.now());
+        return period.effectiveStatus(contest, today) == ContestStatus.OPEN;
     }
 }

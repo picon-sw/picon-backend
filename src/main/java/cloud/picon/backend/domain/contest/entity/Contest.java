@@ -12,7 +12,7 @@ import org.hibernate.type.SqlTypes;
 import java.time.LocalDate;
 
 /**
- * Schedule dates are calendar dates in Asia/Seoul. The persisted status determines the current state.
+ * Schedule dates are calendar dates in Asia/Seoul. CLOSED is final. Other states follow the inclusive date range.
  */
 @Entity
 @Table(name = "contest", indexes = {

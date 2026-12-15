@@ -24,7 +24,8 @@ class ContestVoteServiceTest {
         var em = mock(EntityManager.class);
         var votes = mock(ContestVoteRepository.class);
         var members = mock(MemberRepository.class);
-        var service = new ContestVoteService(em, votes, members);
+        var period = mock(ContestPeriodPolicy.class);
+        var service = new ContestVoteService(em, votes, members, period);
         var entry = mock(ContestEntry.class);
         var contest = mock(Contest.class);
         var expert = mock(Expert.class);
@@ -34,7 +35,7 @@ class ContestVoteServiceTest {
         when(entry.getContest()).thenReturn(contest);
         when(contest.getId()).thenReturn(3L);
         when(em.find(Contest.class, 3L, LockModeType.PESSIMISTIC_READ)).thenReturn(contest);
-        when(contest.getStatus()).thenReturn(ContestStatus.OPEN);
+        when(period.effectiveStatus(contest, null)).thenReturn(ContestStatus.OPEN);
         when(members.findById(4L)).thenReturn(Optional.of(mock(Member.class)));
         when(votes.findByEntryIdAndMemberId(1L, 4L)).thenReturn(Optional.empty());
         var failure = new DataIntegrityViolationException("unexpected constraint");

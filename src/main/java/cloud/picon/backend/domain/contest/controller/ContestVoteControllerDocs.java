@@ -38,7 +38,9 @@ public interface ContestVoteControllerDocs {
             """;
 
     @Operation(summary = "콘테스트 투표 등록", security = @SecurityRequirement(name = "bearerAuth"),
-            description = "OPEN 회차의 다른 전문가 작품에 투표합니다. 서로 다른 작품에 각각 투표할 수 있습니다.")
+            description = "다른 전문가의 서로 다른 작품에 각각 투표할 수 있습니다. "
+                    + "회차 잠금 직후 한국 시간(KST) 시작일 00:00 이상, 종료일 다음 날 00:00 미만이면 "
+                    + "저장 상태가 UPCOMING이어도 허용합니다. CLOSED는 재개하지 않습니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "요청에 성공했습니다.",
                     content = @Content(mediaType = "application/json", examples = @ExampleObject(value = OK))),
@@ -59,7 +61,9 @@ public interface ContestVoteControllerDocs {
             @Parameter(description = "출품작 ID") long entryId, @Parameter(hidden = true) Long memberId);
 
     @Operation(summary = "콘테스트 투표 취소", security = @SecurityRequirement(name = "bearerAuth"),
-            description = "내 투표가 없으면 상태와 관계없이 성공합니다. 기존 투표는 OPEN에서만 삭제하며 재투표할 수 있습니다.")
+            description = "내 투표가 없으면 상태와 관계없이 성공합니다. 기존 투표는 등록과 동일하게 "
+                    + "회차 잠금 직후 한국 시간(KST) 시작일 00:00 이상, 종료일 다음 날 00:00 미만에만 취소할 수 있습니다. "
+                    + "기간 내에는 UPCOMING도 허용하며 재투표할 수 있습니다. CLOSED는 재개하지 않습니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "요청에 성공했습니다.",
                     content = @Content(mediaType = "application/json", examples = @ExampleObject(value = OK))),
