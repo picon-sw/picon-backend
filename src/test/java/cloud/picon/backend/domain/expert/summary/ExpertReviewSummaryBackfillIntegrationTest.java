@@ -1,5 +1,6 @@
 package cloud.picon.backend.domain.expert.summary;
 
+import cloud.picon.backend.domain.review.service.ReviewRegistered;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,7 +12,12 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.time.LocalDateTime;
+import java.util.ArrayDeque;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
@@ -29,6 +35,7 @@ class ExpertReviewSummaryBackfillIntegrationTest {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired ExpertReviewSummaryBackfill backfill;
+    @Autowired ExpertReviewSummaryRefresh refresh;
     @MockitoBean ReviewSummaryService claude;
     @MockitoBean(name = "reviewSummaryRefreshExecutor") ThreadPoolTaskExecutor refreshExecutor;
     @MockitoBean(name = "reviewSummaryBackfillExecutor") TaskExecutor backfillExecutor;
@@ -89,6 +96,52 @@ class ExpertReviewSummaryBackfillIntegrationTest {
         assertThat(summary(1)).isEqualTo("Backfilled.");
         assertThat(summary(2)).isEqualTo("Existing summary");
         assertThat(summary(3)).isNull();
+    }
+
+    @Test
+    void runsBackfillInlineWhenPendingRegistrationIsRejected() throws Exception {
+        seedExpert(1, null, 3);
+        when(claude.summarize(anyList())).thenReturn(new ReviewSummaryResult("ok", "Inline summary."));
+        var submitting = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            submitting.countDown();
+            release.await(5, TimeUnit.SECONDS);
+            throw new RejectedExecutionException("Test full queue");
+        }).when(refreshExecutor).execute(any(Runnable.class));
+
+        var registration = CompletableFuture.runAsync(() -> refresh.afterRegistration(new ReviewRegistered(1)));
+        assertThat(submitting.await(5, TimeUnit.SECONDS)).isTrue();
+        var backfillRun = CompletableFuture.runAsync(() -> refresh.refreshNow(1));
+        Thread.sleep(100);
+        assertThat(backfillRun).isNotDone();
+        release.countDown();
+
+        registration.get(5, TimeUnit.SECONDS);
+        backfillRun.get(5, TimeUnit.SECONDS);
+        verify(claude).summarize(List.of("E1-3", "E1-2", "E1-1"));
+        assertThat(summary(1)).isEqualTo("Inline summary.");
+    }
+
+    @Test
+    void coalescesBackfillIntoAcceptedRegistrationJob() {
+        seedExpert(1, null, 3);
+        var jobs = new ArrayDeque<Runnable>();
+        doAnswer(invocation -> {
+            jobs.add(invocation.getArgument(0));
+            return null;
+        }).when(refreshExecutor).execute(any(Runnable.class));
+        when(claude.summarize(anyList())).thenReturn(new ReviewSummaryResult("ok", "Queued summary."));
+
+        refresh.afterRegistration(new ReviewRegistered(1));
+        refresh.refreshNow(1);
+
+        verifyNoInteractions(claude);
+        assertThat(jobs).hasSize(1);
+        jobs.remove().run();
+        verify(claude).summarize(List.of("E1-3", "E1-2", "E1-1"));
+        assertThat(jobs).isEmpty();
+        assertThat(summary(1)).isEqualTo("Queued summary.");
     }
 
     @Test
