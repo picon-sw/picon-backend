@@ -57,6 +57,10 @@ public class Member extends BaseTimeEntity {
 
     private LocalDateTime onboardedAt;
 
+    public void changeServiceType(ServiceType serviceType) {
+        this.serviceType = serviceType;
+    }
+
     public static Member createKakaoMember(Long kakaoId) {
         Member member = new Member();
         member.kakaoId = kakaoId;
