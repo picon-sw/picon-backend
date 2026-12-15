@@ -25,12 +25,16 @@ public class ContestPeriodPolicy {
     }
 
     public ContestStatus effectiveStatus(Contest contest, LocalDate today) {
-        if (contest.getStatus() == ContestStatus.CLOSED) {
+        return effectiveStatus(contest.getStatus(), contest.getStartDate(), contest.getEndDate(), today);
+    }
+
+    public ContestStatus effectiveStatus(ContestStatus status, LocalDate startDate, LocalDate endDate, LocalDate today) {
+        if (status == ContestStatus.CLOSED) {
             return ContestStatus.CLOSED;
         }
-        if (today.isBefore(contest.getStartDate())) {
+        if (today.isBefore(startDate)) {
             return ContestStatus.UPCOMING;
         }
-        return today.isAfter(contest.getEndDate()) ? ContestStatus.CLOSED : ContestStatus.OPEN;
+        return today.isAfter(endDate) ? ContestStatus.CLOSED : ContestStatus.OPEN;
     }
 }
