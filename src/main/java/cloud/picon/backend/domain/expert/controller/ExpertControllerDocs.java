@@ -20,6 +20,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.MultiValueMap;
 
+import java.util.List;
+
 @Tag(name = "Experts", description = "전문가 검색")
 public interface ExpertControllerDocs {
 
@@ -76,6 +78,37 @@ public interface ExpertControllerDocs {
             String sort, int page, int size,
             @Parameter(hidden = true) Long memberId,
             @Parameter(hidden = true) MultiValueMap<String, String> parameters);
+
+    @Operation(summary = "취향 맞춤 전문가 추천 (홈)", description = """
+            로그인한 회원이 온보딩에서 고른 필요한 도움(serviceType)에 맞는 전문가를 추천합니다.
+            SHOOTING은 촬영, EDITING은 보정 분야를 등록한 전문가만, SHOOTING_EDITING은 분야 제한 없이 조회합니다.
+            정렬과 응답 항목은 전문가 검색의 rating 정렬과 같습니다(평점·리뷰 수·전문가 ID 내림차순).
+            size는 기본 10, 1~20입니다. 범위를 벗어나면 400 INVALID_REQUEST입니다.
+            온보딩 또는 개인정보 수집·이용 동의를 마치지 않은 회원은 403 ONBOARDING_REQUIRED입니다.
+            """)
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "OK: 추천 전문가 목록 (없으면 [])"),
+            @ApiResponse(responseCode = "400", description = "INVALID_REQUEST: 잘못된 size",
+                    content = @Content(mediaType = "application/json", examples = @ExampleObject(name = "INVALID_REQUEST", value = """
+                            {"isSuccess": false, "code": "INVALID_REQUEST", "message": "요청 값이 올바르지 않습니다."}
+                            """))),
+            @ApiResponse(responseCode = "401", description = "UNAUTHORIZED: 토큰 누락·만료·위조 또는 잘못된 회원 ID",
+                    content = @Content(mediaType = "application/json", examples = @ExampleObject(name = "UNAUTHORIZED", value = """
+                            {"isSuccess": false, "code": "UNAUTHORIZED", "message": "로그인이 필요합니다."}
+                            """))),
+            @ApiResponse(responseCode = "403", description = "ONBOARDING_REQUIRED: 온보딩 미완료",
+                    content = @Content(mediaType = "application/json", examples = @ExampleObject(name = "ONBOARDING_REQUIRED", value = """
+                            {"isSuccess": false, "code": "ONBOARDING_REQUIRED", "message": "온보딩을 먼저 완료해 주세요."}
+                            """))),
+            @ApiResponse(responseCode = "500", description = "INTERNAL_ERROR: 데이터 무결성·이미지 설정 또는 서버 오류",
+                    content = @Content(mediaType = "application/json", examples = @ExampleObject(name = "INTERNAL_ERROR", value = """
+                            {"isSuccess": false, "code": "INTERNAL_ERROR", "message": "서버 오류가 발생했습니다."}
+                            """)))
+    })
+    ResponseEntity<cloud.picon.backend.global.apipayload.ApiResponse<List<ExpertResponse>>> recommendByTaste(
+            @Parameter(description = "추천 개수 (기본 10, 1~20)",
+                    schema = @Schema(type = "integer", format = "int32", minimum = "1", maximum = "20", defaultValue = "10")) int size,
+            @Parameter(hidden = true) Long memberId);
 
     @Operation(summary = "전문가 상세 정보 조회", description = """
             등록 전문가 중 닉네임이 설정된 회원의 상세 정보를 조회합니다. 온보딩 완료 여부와 관계없이 조회할 수 있습니다.

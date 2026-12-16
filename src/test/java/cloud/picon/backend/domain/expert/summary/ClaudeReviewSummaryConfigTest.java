@@ -7,6 +7,7 @@ import cloud.picon.backend.domain.expert.controller.ExpertController;
 import cloud.picon.backend.domain.expert.service.ExpertDetailService;
 import cloud.picon.backend.domain.expert.service.ExpertImageService;
 import cloud.picon.backend.domain.expert.service.ExpertService;
+import cloud.picon.backend.domain.expert.service.ExpertTasteRecommendationService;
 import cloud.picon.backend.global.apipayload.handler.SecurityErrorHandler;
 import cloud.picon.backend.global.config.JwtConfig;
 import cloud.picon.backend.global.config.SecurityConfig;
@@ -51,7 +52,8 @@ class ClaudeReviewSummaryConfigTest {
             .withBean(AuthService.class, () -> mock(AuthService.class))
             .withBean(ExpertService.class, () -> mock(ExpertService.class))
             .withBean(ExpertDetailService.class, () -> mock(ExpertDetailService.class))
-            .withBean(ExpertImageService.class, () -> mock(ExpertImageService.class));
+            .withBean(ExpertImageService.class, () -> mock(ExpertImageService.class))
+            .withBean(ExpertTasteRecommendationService.class, () -> mock(ExpertTasteRecommendationService.class));
 
     @Test
     void usesPackagedPromptAndRejectsMissingKeyWithApiAndSecurityBeansPresent() {
