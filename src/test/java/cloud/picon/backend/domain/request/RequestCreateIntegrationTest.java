@@ -22,6 +22,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -406,6 +408,23 @@ class RequestCreateIntegrationTest {
                 .andExpect(jsonPath("$.code").value("EXPERT_NOT_FOUND"));
         assertThat(requestCount()).isZero();
         verifyNoInteractions(objectReader);
+    }
+
+    @Test
+    void checksAllEditingImagesConcurrently() throws Exception {
+        List<String> toEdit = Stream.generate(() -> key(REQUESTER)).limit(30).toList();
+        Map<String, Object> body = editing();
+        body.put("toEditImageKeys", toEdit);
+        // 30개 확인이 모두 동시에 들어와야 풀리는 대기. 차례로 확인하면 첫 확인이 5초 뒤 false를 돌려줌
+        CountDownLatch allArrived = new CountDownLatch(toEdit.size());
+        when(objectReader.exists(anyString())).thenAnswer(invocation -> {
+            allArrived.countDown();
+            return allArrived.await(5, TimeUnit.SECONDS);
+        });
+
+        create(body).andExpect(status().isCreated());
+
+        verify(objectReader, times(30)).exists(anyString());
     }
 
     @Test
