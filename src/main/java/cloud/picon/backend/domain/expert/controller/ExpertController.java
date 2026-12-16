@@ -5,6 +5,7 @@ import cloud.picon.backend.domain.expert.entity.Specialty;
 import cloud.picon.backend.domain.expert.service.ExpertDetailService;
 import cloud.picon.backend.domain.expert.service.ExpertImageService;
 import cloud.picon.backend.domain.expert.service.ExpertService;
+import cloud.picon.backend.domain.expert.service.ExpertTasteRecommendationService;
 import cloud.picon.backend.global.apipayload.ApiResponse;
 import cloud.picon.backend.global.apipayload.PageResponse;
 import cloud.picon.backend.global.apipayload.code.ErrorCode;
@@ -25,6 +26,7 @@ public class ExpertController implements ExpertControllerDocs {
     private final ExpertService expertService;
     private final ExpertDetailService expertDetailService;
     private final ExpertImageService expertImageService;
+    private final ExpertTasteRecommendationService tasteRecommendationService;
 
     @Override
     @GetMapping
@@ -67,6 +69,13 @@ public class ExpertController implements ExpertControllerDocs {
         } catch (NumberFormatException exception) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
+    }
+
+    @Override
+    @GetMapping("/recommendations")
+    public ResponseEntity<ApiResponse<List<ExpertResponse>>> recommendByTaste(
+            @RequestParam(defaultValue = "10") int size, @LoginMemberId Long memberId) {
+        return ResponseEntity.ok(ApiResponse.onSuccess(tasteRecommendationService.recommend(memberId, size)));
     }
 
     @Override
