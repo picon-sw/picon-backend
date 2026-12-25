@@ -10,7 +10,9 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 @Entity
-@Table(name = "expert_image")
+@Table(name = "expert_image", indexes = @Index(
+        name = "idx_expert_image_specialty_created",
+        columnList = "specialty, created_at DESC, expert_image_id DESC"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ExpertImage extends BaseTimeEntity {
